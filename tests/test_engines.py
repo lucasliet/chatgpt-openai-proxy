@@ -59,8 +59,8 @@ class TestLiteLLMEngineKwargs:
         assert "model" not in kwargs or kwargs["model"].startswith("openai/")
 
 
-@respx.mock
 class TestHttpxEngine:
+    @respx.mock
     async def test_responses_ok(self):
         engine = HttpxEngine(get_settings())
         route = respx.post(CODEX_URL).mock(return_value=Response(200, json={"id": "resp_1"}))
@@ -69,6 +69,7 @@ class TestHttpxEngine:
         request = route.calls.last.request
         assert request.headers["ChatGPT-Account-Id"] == "acc-x"
 
+    @respx.mock
     async def test_responses_erro(self):
         engine = HttpxEngine(get_settings())
         respx.post(CODEX_URL).mock(return_value=Response(500, text="boom"))
@@ -76,6 +77,7 @@ class TestHttpxEngine:
             await engine.responses(_creds(), {"model": "m"})
         assert exc_info.value.status == 500
 
+    @respx.mock
     async def test_stream_encerra_no_completed(self):
         engine = HttpxEngine(get_settings())
         sse = (
@@ -92,6 +94,7 @@ class TestHttpxEngine:
         types = [e["type"] for e in events]
         assert types == ["response.output_text.delta", "response.completed"]
 
+    @respx.mock
     async def test_stream_erro_status(self):
         engine = HttpxEngine(get_settings())
         respx.post(CODEX_URL).mock(return_value=Response(401, text="unauthorized"))
@@ -99,6 +102,7 @@ class TestHttpxEngine:
             [e async for e in engine.responses_stream(_creds(), {"model": "m"})]
         assert exc_info.value.status == 401
 
+    @respx.mock
     async def test_list_models_ok(self):
         engine = HttpxEngine(get_settings())
         route = respx.get(CODEX_MODELS_URL).mock(
@@ -109,6 +113,7 @@ class TestHttpxEngine:
         assert request.headers["Authorization"] == "Bearer at-x"
         assert "client_version" in request.url.params
 
+    @respx.mock
     async def test_list_models_erro(self):
         engine = HttpxEngine(get_settings())
         respx.get(CODEX_MODELS_URL).mock(return_value=Response(500, text="boom"))

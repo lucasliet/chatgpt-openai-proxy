@@ -9,11 +9,13 @@ de tradução e índice).
 """
 
 import html
+import re
 from pathlib import Path
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
+from ..allowlist import ALLOWED_MODELS
 from .theme import (
     BASE_CSS,
     FAVICON_SVG,
@@ -108,7 +110,7 @@ section[id] { scroll-margin-top: 1.5rem; }
 
 
 def _render_home_html(base_url: str, root_path: str = "") -> str:
-    return (
+    page_html = (
         """<!doctype html>
 <html lang="pt-BR">
 <head>
@@ -131,7 +133,7 @@ def _render_home_html(base_url: str, root_path: str = "") -> str:
   <meta name="twitter:title" content="ChatGPT Proxy — Docs">
   <meta name="twitter:description" content="Autentique sua conta ChatGPT via OAuth, receba uma API key e use a sua assinatura em clientes compatíveis com Responses API, Chat Completions ou Anthropic Messages.">
   """
-        + favicon_link(html.escape(root_path, quote=True))
+        + "__FAVICON_LINK__"
         + THEME_HEAD_SCRIPT
         + """<style>"""
         + BASE_CSS
@@ -246,19 +248,19 @@ def _render_home_html(base_url: str, root_path: str = "") -> str:
       <pre><code>curl __PROXY_BASE_URL__/v1/chat/completions \\
   -H "Authorization: Bearer $KEY" \\
   -H "Content-Type: application/json" \\
-  -d '{"model": "gpt-6.1-sol", "messages": [{"role": "user", "content": "Olá!"}]}'</code></pre>
+  -d '{"model": "__DEFAULT_MODEL__", "messages": [{"role": "user", "content": "Olá!"}]}'</code></pre>
 
       <p><strong>Responses API (OpenAI):</strong></p>
       <pre><code>curl __PROXY_BASE_URL__/v1/responses \\
   -H "Authorization: Bearer $KEY" \\
   -H "Content-Type: application/json" \\
-  -d '{"model": "gpt-6.1-sol", "input": "Olá!"}'</code></pre>
+  -d '{"model": "__DEFAULT_MODEL__", "input": "Olá!"}'</code></pre>
 
       <p><strong>Messages (Anthropic):</strong></p>
       <pre><code>curl __PROXY_BASE_URL__/v1/messages \\
   -H "Authorization: Bearer $KEY" \\
   -H "Content-Type: application/json" \\
-  -d '{"model": "gpt-6.1-sol", "max_tokens": 1024, "messages": [{"role": "user", "content": "Olá!"}]}'</code></pre>
+  -d '{"model": "__DEFAULT_MODEL__", "max_tokens": 1024, "messages": [{"role": "user", "content": "Olá!"}]}'</code></pre>
 
       <p><strong>Listagem de modelos:</strong></p>
       <pre><code>curl __PROXY_BASE_URL__/v1/models -H "Authorization: Bearer $KEY"</code></pre>
@@ -382,4 +384,14 @@ def _render_home_html(base_url: str, root_path: str = "") -> str:
         + THEME_TOGGLE_SCRIPT
         + """</body>
 </html>"""
-    ).replace("__PROXY_BASE_URL__", html.escape(base_url, quote=True))
+    )
+    replacements = {
+        "__DEFAULT_MODEL__": html.escape(ALLOWED_MODELS[0], quote=True),
+        "__PROXY_BASE_URL__": html.escape(base_url, quote=True),
+        "__FAVICON_LINK__": favicon_link(html.escape(root_path, quote=True)),
+    }
+    return re.sub(
+        r"__DEFAULT_MODEL__|__PROXY_BASE_URL__|__FAVICON_LINK__",
+        lambda match: replacements[match.group()],
+        page_html,
+    )

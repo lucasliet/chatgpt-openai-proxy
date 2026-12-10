@@ -2,16 +2,14 @@
 
 O proxy tenta listar dinamicamente de ``{codex_base_url}/models``; esta
 lista estática só é usada se essa chamada falhar. Atualizada em
-2026-09-25 com os modelos suportados pelo backend do plano
-(gpt-5.* anteriores foram removidos: "model is not supported").
+2026-12-10 com os modelos suportados pelo backend do plano.
 """
 
 ALLOWED_MODELS = [
-    "gpt-6.1-sol",
+    "gpt-6.2-astra",
+    "gpt-6.2-sol",
+    "gpt-6.1-terra",
     "gpt-6-luna",
-    "gpt-6-terra",
-    "gpt-6-sol",
-    "gpt-6-astra",
 ]
 
 _MODEL_CREATED_AT = 1_700_000_000

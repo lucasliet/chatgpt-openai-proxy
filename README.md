@@ -110,33 +110,33 @@ export KEY="sk-..."
 
 curl https://<app>.fastapicloud.dev/v1/chat/completions \
   -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
-  -d '{"model": "gpt-6.1-sol", "messages": [{"role": "user", "content": "oi"}]}'
+  -d '{"model": "gpt-6.2-astra", "messages": [{"role": "user", "content": "oi"}]}'
 
 curl https://<app>.fastapicloud.dev/v1/responses \
   -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
-  -d '{"model": "gpt-6.1-sol", "input": "oi", "store": false}'
+  -d '{"model": "gpt-6.2-astra", "input": "oi", "store": false}'
 
 curl https://<app>.fastapicloud.dev/v1/messages \
   -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
-  -d '{"model": "gpt-6.1-sol", "max_tokens": 1024, "messages": [{"role": "user", "content": "oi"}]}'
+  -d '{"model": "gpt-6.2-astra", "max_tokens": 1024, "messages": [{"role": "user", "content": "oi"}]}'
 ```
 
 Streaming (`"stream": true`) funciona nos três endpoints.
 
-O endpoint Anthropic aceita o wire format Messages; o `model` segue para o Codex como nos demais endpoints — use um modelo do ChatGPT Plan (ex.: `gpt-6.1-sol`).
+O endpoint Anthropic aceita o wire format Messages; o `model` segue para o Codex como nos demais endpoints — use um modelo do ChatGPT Plan (ex.: `gpt-6.2-astra`).
 
 Compatibilidade com clientes oficiais:
 
 ```python
 from openai import OpenAI
 client = OpenAI(base_url="https://<app>.fastapicloud.dev/v1", api_key="sk-...")
-client.chat.completions.create(model="gpt-6.1-sol", messages=[...])
+client.chat.completions.create(model="gpt-6.2-astra", messages=[...])
 ```
 
 ```python
 import anthropic
 client = anthropic.Anthropic(base_url="https://<app>.fastapicloud.dev", api_key="sk-...")
-client.messages.create(model="gpt-6.1-sol", max_tokens=1024, messages=[...])
+client.messages.create(model="gpt-6.2-astra", max_tokens=1024, messages=[...])
 ```
 
 ## Configuração

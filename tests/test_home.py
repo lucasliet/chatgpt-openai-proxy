@@ -4,6 +4,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app.allowlist import ALLOWED_MODELS
 from app.routers.home import _render_home_html
 
 
@@ -144,6 +145,8 @@ class TestHomePage:
         ]:
             assert f"{base_url}/{path}" in body
         assert "__PROXY_BASE_URL__" not in body
+        assert "__DEFAULT_MODEL__" not in body
+        assert body.count(f'"model": "{ALLOWED_MODELS[0]}"') == 3
         if "fastapicloud.dev" not in base_url:
             assert "chatgpt-openai-proxy.fastapicloud.dev" not in body
 
@@ -156,6 +159,12 @@ class TestHomePage:
         body = _render_home_html('http://host/<script>"&')
         assert "http://host/&lt;script&gt;&quot;&amp;" in body
         assert 'http://host/<script>"&' not in body
+
+    def test_should_preserve_model_placeholder_in_base_url(self):
+        base_url = "http://host/__DEFAULT_MODEL__"
+        body = _render_home_html(base_url, "/__DEFAULT_MODEL__")
+        assert f"{base_url}/v1/models" in body
+        assert 'href="/__DEFAULT_MODEL__/favicon.svg"' in body
 
     def test_should_keep_privacy_claims_in_their_respective_sections(self, client):
         page = client.get("/").text

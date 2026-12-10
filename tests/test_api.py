@@ -6,6 +6,8 @@ from urllib.parse import parse_qs, urlsplit
 import respx
 from httpx import Response
 
+from app.allowlist import ALLOWED_MODELS
+
 CODEX_URL = "https://chatgpt.com/backend-api/codex/responses"
 
 SSE_TEXTO = (
@@ -33,16 +35,18 @@ SSE_TEXTO_RESPONSE = {
 CODEX_MODELS_URL = "https://chatgpt.com/backend-api/codex/models"
 
 
-@respx.mock
 class TestHealthEModels:
+    @respx.mock
     def test_health_publico(self, client):
         assert client.get("/health").json() == {"status": "ok"}
 
+    @respx.mock
     def test_models_exige_api_key(self, client):
         response = client.get("/v1/models")
         assert response.status_code == 401
         assert response.json()["error"]["code"] == "missing_api_key"
 
+    @respx.mock
     def test_models_listagem_dinamica_do_backend(self, client, auth_headers):
         route = respx.get(CODEX_MODELS_URL).mock(
             return_value=Response(200, json={"models": ["gpt-6-terra", "gpt-6-luna"]})
@@ -56,13 +60,15 @@ class TestHealthEModels:
         # A listagem usa a credencial DO USUÁRIO da API key.
         assert route.calls.last.request.headers["Authorization"] == "Bearer at-acc-alice"
 
+    @respx.mock
     def test_models_falha_no_backend_cai_na_allowlist(self, client, auth_headers):
         respx.get(CODEX_MODELS_URL).mock(return_value=Response(404, text="not found"))
         response = client.get("/v1/models", headers=auth_headers)
         assert response.status_code == 200
         ids = [m["id"] for m in response.json()["data"]]
-        assert "gpt-6-terra" in ids
+        assert ids == ALLOWED_MODELS
 
+    @respx.mock
     def test_models_lista_de_objetos(self, client, auth_headers):
         respx.get(CODEX_MODELS_URL).mock(
             return_value=Response(200, json={"data": [{"id": "gpt-x"}, {"id": "gpt-y"}]})
@@ -113,8 +119,8 @@ class TestAdmin:
         assert client.get(f"/admin/users/{user_id}/keys", headers=admin_headers).status_code == 404
 
 
-@respx.mock
 class TestResponsesEndpoint:
+    @respx.mock
     def test_passthrough_json(self, client, auth_headers):
         route = respx.post(CODEX_URL).mock(
             return_value=Response(
@@ -137,6 +143,7 @@ class TestResponsesEndpoint:
         # Backend só aceita stream=true, mesmo para cliente não-streaming.
         assert json.loads(request.content)["stream"] is True
 
+    @respx.mock
     def test_passthrough_stream(self, client, auth_headers):
         respx.post(CODEX_URL).mock(
             return_value=Response(
@@ -154,6 +161,7 @@ class TestResponsesEndpoint:
         assert '"response.output_text.delta"' in body
         assert '"response.completed"' in body
 
+    @respx.mock
     def test_erro_upstream_relayado(self, client, auth_headers):
         respx.post(CODEX_URL).mock(return_value=Response(429, text="rate limit"))
         response = client.post(
@@ -164,6 +172,7 @@ class TestResponsesEndpoint:
         assert response.status_code == 429
         assert response.json()["error"]["type"] == "upstream_error"
 
+    @respx.mock
     def test_input_string_e_normalizado_para_lista(self, client, auth_headers):
         route = respx.post(CODEX_URL).mock(
             return_value=Response(
@@ -186,8 +195,8 @@ class TestResponsesEndpoint:
         ]
 
 
-@respx.mock
 class TestChatCompletionsEndpoint:
+    @respx.mock
     def test_nao_streaming(self, client, auth_headers):
         route = respx.post(CODEX_URL).mock(
             return_value=Response(
@@ -219,6 +228,7 @@ class TestChatCompletionsEndpoint:
         assert sent["instructions"] == "Seja breve."
         assert sent["stream"] is True
 
+    @respx.mock
     def test_streaming(self, client, auth_headers):
         respx.post(CODEX_URL).mock(
             return_value=Response(
@@ -246,8 +256,8 @@ class TestChatCompletionsEndpoint:
         assert chunks[-1]["usage"]["completion_tokens"] == 5
 
 
-@respx.mock
 class TestAnthropicEndpoint:
+    @respx.mock
     def test_nao_streaming(self, client, auth_headers):
         route = respx.post(CODEX_URL).mock(
             return_value=Response(
@@ -282,6 +292,7 @@ class TestAnthropicEndpoint:
         assert sent["model"] == "gpt-6.1-sol"
         assert sent["instructions"] == "Seja breve."
 
+    @respx.mock
     def test_streaming(self, client, auth_headers):
         respx.post(CODEX_URL).mock(
             return_value=Response(
@@ -305,6 +316,7 @@ class TestAnthropicEndpoint:
         assert '"text_delta"' in response.text
         assert "event: message_stop" in response.text
 
+    @respx.mock
     def test_sem_credenciais_401(self, client, admin_headers):
         user = client.post("/admin/users", json={"name": "carol"}, headers=admin_headers)
         key = client.post(
@@ -319,7 +331,6 @@ class TestAnthropicEndpoint:
         assert response.json()["error"]["code"] == "no_credentials"
 
 
-@respx.mock
 class TestLoginFlow:
     def _callback_url(self, auth_url: str, code: str = "code-123") -> str:
         params = parse_qs(urlsplit(auth_url).query)
@@ -340,6 +351,7 @@ class TestLoginFlow:
             )
         )
 
+    @respx.mock
     def test_login_completo_gera_api_key(self, client):
         start = client.post("/login/start")
         assert start.status_code == 200
@@ -354,7 +366,7 @@ class TestLoginFlow:
         assert complete.status_code == 200, complete.text
         data = complete.json()
         assert data["success"] is True
-        assert data["accountId"] == "acc...ogin"
+        assert data["accountId"] == "acc-...ogin"
         api_key = data["apiKey"]
         assert api_key.startswith("sk-")
 
@@ -374,8 +386,10 @@ class TestLoginFlow:
         assert route.calls.last.request.headers["Authorization"] == "Bearer at-login"
         assert route.calls.last.request.headers["ChatGPT-Account-Id"] == "acc-login"
 
+    @respx.mock
     def test_relogin_revoga_key_antiga_e_gera_nova(self, client, admin_headers):
         self._mock_token_endpoint(client)
+        respx.get(CODEX_MODELS_URL).mock(return_value=Response(200, json={"models": ["gpt-x"]}))
 
         first_start = client.post("/login/start").json()["authUrl"]
         first = client.post(
@@ -404,6 +418,7 @@ class TestLoginFlow:
         assert len(users) == 1
         assert users[0]["credential"]["authenticated"] is True
 
+    @respx.mock
     def test_state_mismatch_rejeitado(self, client):
         start = client.post("/login/start")
         auth_url = start.json()["authUrl"]
@@ -411,6 +426,7 @@ class TestLoginFlow:
         response = client.post("/login/complete", json={"callbackUrl": callback})
         assert response.status_code == 400
 
+    @respx.mock
     def test_callback_url_invalida(self, client):
         client.post("/login/start")
         response = client.post(
@@ -419,11 +435,12 @@ class TestLoginFlow:
         assert response.status_code == 400
         assert "code" in response.json()["error"]["message"]
 
+    @respx.mock
     def test_pagina_login_renderiza(self, client):
         response = client.get("/login")
         assert response.status_code == 200
         assert "Iniciar login com ChatGPT" in response.text
-        assert "gerar a API key" in response.text
+        assert "receba a API key de acesso" in response.text
 
 
 def _id_token(account_id: str = "acc-login") -> str:
