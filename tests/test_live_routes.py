@@ -50,6 +50,9 @@ class FakeSideband:
                 if message == "close-me":
                     await connection.close(1000, "bye")
                     break
+                if message == "big-me":
+                    await connection.send("x" * 200)
+                    continue
                 if message == "drop-me":
                     connection.transport.abort()
                     break
@@ -451,6 +454,26 @@ class TestSideband:
         # Then
         assert closed["type"] == "websocket.close"
         assert closed["code"] == 1011
+
+    @respx.mock
+    def test_mensagem_do_upstream_acima_do_limite_vira_close_1009(
+        self, sideband, client, auth_headers, monkeypatch
+    ):
+        # Given
+        monkeypatch.setattr("app.live_sideband.MAX_SIDEBAND_MESSAGE_BYTES", 100)
+        respx.post(CALLS_URL).mock(return_value=upstream_call_response())
+        create_call(client, auth_headers)
+
+        # When
+        with client.websocket_connect(
+            f"/v1/realtime/sideband/{CALL_ID}", headers=dict(auth_headers)
+        ) as websocket:
+            websocket.send_text("big-me")
+            closed = websocket.receive()
+
+        # Then
+        assert closed["type"] == "websocket.close"
+        assert closed["code"] == 1009
 
     @respx.mock
     def test_mensagem_multibyte_acima_do_limite_em_bytes_e_recusada(

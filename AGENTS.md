@@ -4,7 +4,7 @@
 
 - Gerenciador de pacotes é **uv**; não usar `pip` direto nem trocar para outro runtime sem migração explícita.
 - Instalar dependências: `uv sync` (inclui grupo dev; lock em `uv.lock` — manter atualizado com `uv lock`).
-- Servidor local: `uv run fastapi dev` (reload). Produção: `uv run uvicorn app.main:app --host 0.0.0.0 --port 3000 --ws-max-size 1048576` (o limite de 1 MiB por mensagem do sideband GPT-Live é checado no relay, mas o uvicorn só o aplica antes de materializar a mensagem com essa flag).
+- Servidor local: `uv run fastapi dev` (reload). Produção: `uv run uvicorn app.main:app --host 0.0.0.0 --port 3000 --ws-max-size 1048576` (o limite de 1 MiB por mensagem do sideband GPT-Live é checado no relay, mas o uvicorn só o aplica antes de materializar a mensagem com essa flag; o runner do FastAPI Cloud não a recebe, então lá vale só a checagem do relay).
 - Verificação completa local/CI: `uv run pytest`.
 - CI usa `uv sync --frozen` -> `uv run pytest` em `.github/workflows/ci.yml`.
 - Lint/format: `uv run ruff check app tests` e `uv run ruff format app tests` (config em `[tool.ruff]` no `pyproject.toml`, line-length 100; CI roda `check` e `format --check` antes dos testes).

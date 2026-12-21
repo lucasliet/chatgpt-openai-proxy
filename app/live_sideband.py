@@ -35,6 +35,8 @@ NO_STATUS_RECEIVED = 1005
 MESSAGE_TOO_BIG = 1009
 INTERNAL_ERROR = 1011
 
+# Erros detectados localmente pela biblioteca (protocolo, UTF-8, tamanho) antes de o par fechar.
+_LOCAL_ERROR_CLOSE_CODES = {1002, 1007, 1009}
 _STANDARD_CLOSE_CODES = {1000, 1001, 1002, 1003, 1007, 1008, 1009, 1010, 1011, 1012, 1013, 1014}
 
 
@@ -176,9 +178,11 @@ async def _upstream_to_client(
 
 
 def _frame_from_closed(closed: ConnectionClosed) -> CloseFrame:
-    if closed.rcvd is None:
-        return CloseFrame(INTERNAL_ERROR, "connection closed abnormally")
-    return sendable_close_frame(closed.rcvd.code, closed.rcvd.reason)
+    if closed.rcvd is not None:
+        return sendable_close_frame(closed.rcvd.code, closed.rcvd.reason)
+    if closed.sent is not None and closed.sent.code in _LOCAL_ERROR_CLOSE_CODES:
+        return sendable_close_frame(closed.sent.code, closed.sent.reason)
+    return CloseFrame(INTERNAL_ERROR, "connection closed abnormally")
 
 
 async def _close_quietly(websocket: WebSocket, frame: CloseFrame) -> None:
