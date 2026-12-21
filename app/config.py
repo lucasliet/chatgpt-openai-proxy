@@ -51,6 +51,8 @@ class Settings(BaseSettings):
 
     codex_base_url: str = "https://chatgpt.com/backend-api/codex"
     codex_usage_url: str = "https://chatgpt.com/backend-api/wham/usage"
+    # Canal de controle (sideband) do GPT-Live, relayado em /v1/realtime/sideband.
+    live_sideband_base_url: str = "wss://api.openai.com/v1"
 
     # Engine upstream: "litellm" (default) ou "httpx" (port fiel do proxy
     # original, sem dependência do LiteLLM no caminho da requisição).

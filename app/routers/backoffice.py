@@ -175,9 +175,11 @@ def backoffice_usage(
 
 
 @backoffice_router.post("/backoffice/users/{user_id}/delete")
-async def backoffice_delete_user(user_id: int, session: Annotated[Session, Depends(get_session)]):
+async def backoffice_delete_user(
+    user_id: int, request: Request, session: Annotated[Session, Depends(get_session)]
+):
     try:
-        admin_api.delete_user(user_id, session)
+        admin_api.delete_user(user_id, session, request)
     except HTTPException as exc:
         return _redirect_with(err=_detail_message(exc))
     return _redirect_with(ok=f"Usuário #{user_id} removido com credenciais e keys.")

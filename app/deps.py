@@ -39,12 +39,8 @@ def _unauthorized(message: str, code: str) -> HTTPException:
     )
 
 
-def require_api_key(
-    authorization: Annotated[str | None, Header()] = None,
-    session: Annotated[Session, Depends(get_session)] = None,
-) -> AuthContext:
-    """Dependency que autentica a requisição via Bearer API key."""
-    assert session is not None
+def authenticate_api_key(authorization: str | None, session: Session) -> AuthContext:
+    """Autentica um header ``Authorization: Bearer`` (HTTP ou handshake WebSocket)."""
     if not authorization or not authorization.startswith("Bearer "):
         raise _unauthorized(
             "API key ausente. Envie Authorization: Bearer <sua-chave>.",
@@ -70,6 +66,15 @@ def require_api_key(
     session.commit()
 
     return AuthContext(user=user, api_key=api_key)
+
+
+def require_api_key(
+    authorization: Annotated[str | None, Header()] = None,
+    session: Annotated[Session, Depends(get_session)] = None,
+) -> AuthContext:
+    """Dependency que autentica a requisição via Bearer API key."""
+    assert session is not None
+    return authenticate_api_key(authorization, session)
 
 
 async def require_user_credentials(

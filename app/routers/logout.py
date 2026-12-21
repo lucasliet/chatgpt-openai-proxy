@@ -12,7 +12,7 @@ cadastrar de novo em ``/login``.
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 from sqlmodel import Session, select
 
@@ -38,14 +38,16 @@ async def logout_page():
 
 @router.post("")
 def logout(
+    request: Request,
     auth: Annotated[AuthContext, Depends(require_api_key)],
     session: Annotated[Session, Depends(get_session)],
 ):
     user = auth.user
-    for api_key in session.exec(select(ApiKey).where(ApiKey.user_id == user.id)).all():
-        session.delete(api_key)
-    session.delete(user)
-    session.commit()
+    with request.app.state.live_calls.deleting_user(user.id, user.created_at):
+        for api_key in session.exec(select(ApiKey).where(ApiKey.user_id == user.id)).all():
+            session.delete(api_key)
+        session.delete(user)
+        session.commit()
     return {
         "success": True,
         "message": "Conta, credenciais, API keys e telemetria removidas. Você pode se cadastrar novamente em /login.",

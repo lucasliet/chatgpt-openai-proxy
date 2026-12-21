@@ -24,7 +24,7 @@ import time
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
@@ -117,7 +117,7 @@ def create_user(payload: UserCreate, session: Annotated[Session, Depends(get_ses
 
 
 @router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_user(user_id: int, session: Annotated[Session, Depends(get_session)]):
+def delete_user(user_id: int, session: Annotated[Session, Depends(get_session)], request: Request):
     user = session.get(User, user_id)
     if user is None:
         raise HTTPException(
@@ -125,10 +125,11 @@ def delete_user(user_id: int, session: Annotated[Session, Depends(get_session)])
             detail={"error": {"message": "Usuário não encontrado.", "type": "not_found"}},
         )
 
-    for key in session.exec(select(ApiKey).where(ApiKey.user_id == user_id)).all():
-        session.delete(key)
-    session.delete(user)
-    session.commit()
+    with request.app.state.live_calls.deleting_user(user_id, user.created_at):
+        for key in session.exec(select(ApiKey).where(ApiKey.user_id == user_id)).all():
+            session.delete(key)
+        session.delete(user)
+        session.commit()
     return None
 
 

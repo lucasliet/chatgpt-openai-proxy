@@ -20,6 +20,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from .codex import build_engine
 from .config import Settings, get_settings, resolved_database_url
 from .database import init_db
+from .live_calls import LiveCallRegistry, purge_live_calls
 from .pricing import maintain_telemetry
 from .routers import (
     admin,
@@ -32,6 +33,7 @@ from .routers import (
     login,
     logout,
     models,
+    realtime,
     responses,
     subscription,
 )
@@ -72,14 +74,18 @@ async def lifespan(app: FastAPI):
     db_target = resolved_database_url(app.state.settings).split("@")[-1]  # oculta credenciais
     logger.info("Proxy pronto (engine=%s, db=%s)", app.state.engine.name, db_target)
     maintenance = asyncio.create_task(maintain_telemetry(app.state.settings.pricing_enabled))
+    app.state.live_calls.bind_loop(asyncio.get_running_loop())
+    live_purge = asyncio.create_task(purge_live_calls(app.state.live_calls))
     try:
         yield
     finally:
-        maintenance.cancel()
-        try:
-            await maintenance
-        except asyncio.CancelledError:
-            pass
+        for task in (maintenance, live_purge):
+            task.cancel()
+        for task in (maintenance, live_purge):
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
 
 def create_app() -> FastAPI:
@@ -88,6 +94,7 @@ def create_app() -> FastAPI:
     app.state.settings = settings
     app.state.engine = build_engine(settings)
     app.state.subscription = SubscriptionService(settings)
+    app.state.live_calls = LiveCallRegistry()
 
     app.add_middleware(
         SessionMiddleware,
@@ -125,6 +132,7 @@ def create_app() -> FastAPI:
     app.include_router(responses.router, prefix="/v1/responses", tags=["responses"])
     app.include_router(chat.router, prefix="/v1/chat/completions", tags=["chat"])
     app.include_router(anthropic.router, prefix="/v1/messages", tags=["anthropic"])
+    app.include_router(realtime.router, prefix="/v1/realtime", tags=["realtime"])
     app.include_router(images.router, prefix="/v1/images", tags=["images"])
 
     return app

@@ -12,6 +12,7 @@ dependencies = [
     "psycopg[binary]>=3.2",
     "pydantic-settings>=2.5",
     "sqlmodel>=0.0.22",
+    "websockets>=15",
 ]
 
 [dependency-groups]
