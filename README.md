@@ -16,6 +16,7 @@ cliente ──Bearer sk-...──▶ proxy ──OAuth do dono da key──▶ C
 ## Features
 
 - **Três formatos de entrada**: `POST /v1/responses` (passthrough), `POST /v1/chat/completions` e `POST /v1/messages` (Anthropic, com streaming SSE nos eventos oficiais) — conversões bidirecionais fieis ao proxy original
+- **Geração de imagens pela assinatura ChatGPT**: `POST /v1/images/generations` e `POST /v1/images/edits` chamam o backend de imagens do Codex (`gpt-image-2`) com a conexão OAuth da conta — sem `OPENAI_API_KEY` e sem fallback para a API paga
 - **Multi-conta**: cada usuário com sua assinatura; tokens isolados por usuário, refresh com lock por conta
 - **API keys** com hash SHA-256 (a chave completa nunca é armazenada), revogação e `last_used_at`
 - **Tokens OAuth cifrados em repouso** (Fernet — AES-128-CBC + HMAC): no banco só existe ciphertext. A chave vem de `TOKEN_ENCRYPTION_KEY` (aceita lista separada por vírgula para rotação); sem `DATABASE_URL`, uma chave é gerada em `CHATGPT_PROXY_HOME/token.key` (0600)
@@ -138,6 +139,24 @@ import anthropic
 client = anthropic.Anthropic(base_url="https://<app>.fastapicloud.dev", api_key="sk-...")
 client.messages.create(model="gpt-6.2-astra", max_tokens=1024, messages=[...])
 ```
+
+### Geração de imagens (assinatura ChatGPT)
+
+As rotas de imagem usam exclusivamente a conexão ChatGPT da conta (OAuth); não há leitura de `OPENAI_API_KEY` nem fallback para API paga. O backend ignora `model`, `quality` e `size` (a proporção vem do prompt), então o proxy normaliza `model` para `gpt-image-2`.
+
+```bash
+# Geração
+curl https://<app>.fastapicloud.dev/v1/images/generations \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"prompt": "uma raposa vermelha em aquarela", "background": "transparent"}'
+
+# Edição com referências (até 5 data URLs)
+curl https://<app>.fastapicloud.dev/v1/images/edits \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"prompt": "combine as referências", "images": [{"image_url": "data:image/png;base64,..."}]}'
+```
+
+A resposta é o JSON do backend, com o PNG em `data[0].b64_json`. `background` aceita `opaque` (default) ou `transparent`; `quality`/`size` são repassados como vieram. `image_url` só aceita data URLs `data:image/...;base64,...` — o proxy não busca URLs remotas. A geração pode levar dezenas de segundos: o proxy aguarda até 5 minutos e limita o corpo da requisição a 32 MiB. Erros do upstream preservam `Retry-After` e não expõem tokens nem o Account ID. As rotas não gravam telemetria (o backend não informa `usage`).
 
 ## Configuração
 

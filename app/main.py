@@ -28,6 +28,7 @@ from .routers import (
     chat,
     dashboard,
     home,
+    images,
     login,
     logout,
     models,
@@ -124,6 +125,7 @@ def create_app() -> FastAPI:
     app.include_router(responses.router, prefix="/v1/responses", tags=["responses"])
     app.include_router(chat.router, prefix="/v1/chat/completions", tags=["chat"])
     app.include_router(anthropic.router, prefix="/v1/messages", tags=["anthropic"])
+    app.include_router(images.router, prefix="/v1/images", tags=["images"])
 
     return app
 

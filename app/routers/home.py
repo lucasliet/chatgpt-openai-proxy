@@ -262,6 +262,12 @@ def _render_home_html(base_url: str, root_path: str = "") -> str:
   -H "Content-Type: application/json" \\
   -d '{"model": "__DEFAULT_MODEL__", "max_tokens": 1024, "messages": [{"role": "user", "content": "Olá!"}]}'</code></pre>
 
+      <p><strong>Imagens (assinatura ChatGPT, <code>gpt-image-2</code>):</strong> a resposta traz o PNG em <code>data[0].b64_json</code>; edições aceitam até 5 referências como data URLs em <code>images[].image_url</code>.</p>
+      <pre><code>curl __PROXY_BASE_URL__/v1/images/generations \\
+  -H "Authorization: Bearer $KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"prompt": "uma raposa vermelha em aquarela", "background": "transparent"}'</code></pre>
+
       <p><strong>Listagem de modelos:</strong></p>
       <pre><code>curl __PROXY_BASE_URL__/v1/models -H "Authorization: Bearer $KEY"</code></pre>
 
