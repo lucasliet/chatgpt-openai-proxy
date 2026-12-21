@@ -89,6 +89,23 @@ def test_should_reject_external_retention_without_postgres(monkeypatch, tmp_path
         Settings()
 
 
+def test_should_hide_sensitive_settings_in_validation_error(monkeypatch, tmp_path):
+    admin_key = "sk-admin-sensitive-retention-test"
+    cookie_secret = "cookie-sensitive-retention-test"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path}/retention.db")
+    monkeypatch.setenv("USAGE_RETENTION_MODE", "external")
+    monkeypatch.setenv("ADMIN_API_KEY", admin_key)
+    monkeypatch.setenv("COOKIE_SECRET", cookie_secret)
+
+    with pytest.raises(ValidationError) as error:
+        Settings()
+
+    message = str(error.value)
+    assert "external requires PostgreSQL" in message
+    assert admin_key not in message
+    assert cookie_secret not in message
+
+
 @pytest.mark.parametrize(
     "database_url",
     [

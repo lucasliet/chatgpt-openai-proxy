@@ -24,7 +24,7 @@ from sqlalchemy.engine import make_url
 class Settings(BaseSettings):
     """Parâmetros de runtime lidos do ambiente (12-factor)."""
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     port: int = 3000
     host: str = "0.0.0.0"
