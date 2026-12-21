@@ -51,34 +51,51 @@ O teste cria um banco com nome aleatório, não utiliza tabelas de outros bancos
 
 ## Permissão mínima
 
-Por padrão, as variáveis injetadas pelo Neon usam `neondb_owner`. Para aplicar privilégio mínimo, crie uma role de login específica pelo fluxo administrativo do Neon e conceda somente:
+A Function **não usa** `DATABASE_URL` nem `DATABASE_URL_UNPOOLED`: essas variáveis injetadas apontam para `neondb_owner`. `USAGE_RETENTION_DATABASE_URL` é obrigatória no deploy e no runtime, e deve conter a URL direta da role restrita no mesmo database usado pelo proxy. A ausência da variável interrompe o deploy ou a inicialização, sem fallback administrativo.
 
-```sql
-GRANT CONNECT ON DATABASE your_database TO usage_purge;
-GRANT USAGE ON SCHEMA public TO usage_purge;
-GRANT DELETE ON public.proxy_usage TO usage_purge;
-GRANT SELECT (hour) ON public.proxy_usage TO usage_purge;
-```
+Roles criadas pelo Console/API ou pelo CLI sem `--access` recebem `neon_superuser`, que inclui leitura e escrita abrangentes. O Neon não permite revogar essa associação por SQL; se a role já existir com ela, exclua e recrie pelo fluxo abaixo.
 
-Não conceda acesso a `proxy_user`, API keys, catálogo de preços ou credenciais OAuth. Não configure na Function `ADMIN_API_KEY`, `TOKEN_ENCRYPTION_KEY` nem keys do proxy.
+1. Em um cliente SQL como `psql`, não no SQL Editor, crie a role com uma senha **descartável** que atenda à entropia mínima do Neon e sem permissão de login. `NOINHERIT` impede herdar privilégios de futuras associações:
 
-A conexão é escolhida nesta ordem:
+   ```sql
+   CREATE ROLE usage_purge NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT
+     PASSWORD '<temporary_password>';
+   GRANT CONNECT ON DATABASE your_database TO usage_purge;
+   GRANT USAGE ON SCHEMA public TO usage_purge;
+   GRANT DELETE ON public.proxy_usage TO usage_purge;
+   GRANT SELECT (hour) ON public.proxy_usage TO usage_purge;
+   ```
 
-1. `USAGE_RETENTION_DATABASE_URL`;
-2. `DATABASE_URL_UNPOOLED`, injetada pelo Neon;
-3. `DATABASE_URL`.
+   `DELETE` exige `SELECT (hour)` porque a coluna é lida pelo `WHERE`. Não conceda outras colunas nem acesso a `proxy_user`, API keys, catálogo de preços ou credenciais OAuth. Não configure na Function `ADMIN_API_KEY`, `TOKEN_ENCRYPTION_KEY` nem keys do proxy.
 
-A transação faz várias chamadas na mesma conexão; por isso a conexão direta é preferida. Para usar a role restrita, forneça sua URL em `USAGE_RETENTION_DATABASE_URL` somente no ambiente de deploy, nunca no repositório. A declaração `onUndefined: "skip"` preserva uma definição anterior quando essa env não estiver presente no shell.
+2. Use **Reset password** no Console, selecionando explicitamente projeto e branch, para que o Neon gere a senha real sem gravá-la no histórico SQL. A role permanece `NOLOGIN` e conserva os grants. Depois permita login:
+
+   ```sql
+   ALTER ROLE usage_purge LOGIN;
+   ```
+
+3. No modal **Connect**, selecione a branch, o database e `usage_purge`; armazene a URL direta resultante como `USAGE_RETENTION_DATABASE_URL` no gerenciador de segredos. Não a escreva no repositório, em comandos ou logs.
+
+4. Antes da ativação, valide destino, atributos e associações com a conexão restrita:
+
+   ```sql
+   SELECT current_user, current_database();
+   SELECT rolsuper, rolcreatedb, rolcreaterole, rolinherit
+   FROM pg_roles WHERE rolname = 'usage_purge';
+   SELECT pg_has_role('usage_purge', 'neon_superuser', 'MEMBER') AS is_neon_superuser;
+   ```
+
+   O usuário deve ser `usage_purge`, o database deve ser o do proxy, todos os atributos listados devem ser falsos e `is_neon_superuser` deve ser `false`. O teste de integração executa o `DELETE` com uma role equivalente e verifica que ela não lê `proxy_user` nem insere/atualiza `proxy_usage`.
 
 ## Revisar e implantar
 
-Use o Neon CLI local do lock. Autentique-se pelo fluxo oficial do CLI e informe o destino explicitamente; não copie connection strings para comandos ou logs.
+Use o Neon CLI local do lock. Autentique-se pelo fluxo oficial do CLI, informe o destino explicitamente e carregue `USAGE_RETENTION_DATABASE_URL` no shell pelo gerenciador de segredos; não copie a connection string para comandos ou logs. A declaração `required: true` impede o deploy sem ela.
 
 ```bash
 npm run plan -- --project-id "$NEON_PROJECT_ID" --branch "$NEON_BRANCH"
 ```
 
-Revise o plano: ele deve conter apenas `usagepurge` e o trigger horário. Em seguida, com `USAGE_RETENTION_DATABASE_URL` definida no shell caso use a role restrita:
+Revise o plano: ele deve conter apenas `usagepurge` e o trigger horário. Em seguida, confirme que `USAGE_RETENTION_DATABASE_URL` da role restrita está definida no shell e execute:
 
 ```bash
 npm run deploy -- --project-id "$NEON_PROJECT_ID" --branch "$NEON_BRANCH"
@@ -102,7 +119,7 @@ O trigger é criado habilitado. Como `enabled` é omitido em `neon.ts`, desabili
 
 5. Confirme o deploy e acompanhe pelo menos duas janelas horárias. Verifique a contagem removida e a ausência de buckets vencidos após cada execução.
 
-SQLite sempre usa `application`. PostgreSQL sem esse provisionamento também deve permanecer em `application`; o proxy rejeita `external` somente quando o dialeto efetivo é SQLite, portanto a verificação do agendamento continua sendo responsabilidade do deploy.
+SQLite sempre usa `application`. PostgreSQL sem esse provisionamento também deve permanecer em `application`; o proxy exige PostgreSQL para `external`, mas isso não comprova que a Function, a role restrita ou o agendamento existam — essa verificação continua sendo responsabilidade do deploy.
 
 ## Logs e alertas
 

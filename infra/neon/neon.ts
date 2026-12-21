@@ -8,8 +8,7 @@ export default defineConfig({
       env: {
         USAGE_RETENTION_DATABASE_URL: {
           value: process.env.USAGE_RETENTION_DATABASE_URL,
-          required: false,
-          onUndefined: "skip",
+          required: true,
         },
       },
     },
