@@ -1,0 +1,37 @@
+{
+  "name": "chatgpt-proxy-neon-retention",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "format": "prettier --write src test neon.ts",
+    "format:check": "prettier --check src test neon.ts",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "plan": "neon config plan --config neon.ts",
+    "deploy": "neon config apply --config neon.ts"
+  },
+  "dependencies": {
+    "@neon/functions": "0.11.0",
+    "hono": "4.13.27",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@neon/config": "1.18.2",
+    "@types/node": "24.19.5",
+    "@types/pg": "8.23.1",
+    "neon": "9.22.3",
+    "prettier": "3.10.3",
+    "typescript": "6.0.3"
+  },
+  "overrides": {
+    "@hono/node-server": "2.1.13",
+    "diff": "5.2.2",
+    "semver": "7.8.6",
+    "tar": "8.1.12"
+  }
+}

@@ -160,6 +160,21 @@ class TestHomePage:
         assert "http://host/&lt;script&gt;&quot;&amp;" in body
         assert 'http://host/<script>"&' not in body
 
+    def test_should_describe_external_retention_policy(self):
+        body = _render_home_html("http://host", usage_retention_mode="external")
+
+        assert "agendamento externo gerenciado" in body
+        assert "mesmo com o serviço desligado" in body
+        assert "não é instantânea no vencimento" in body
+        assert "limpeza ocorre no próximo início" not in body
+        assert "__USAGE_RETENTION_POLICY__" not in body
+
+    def test_should_describe_application_retention_policy(self, client):
+        body = client.get("/").text
+
+        assert "limpeza ocorre no próximo início" in body
+        assert "agendamento externo gerenciado" not in body
+
     def test_should_preserve_model_placeholder_in_base_url(self):
         base_url = "http://host/__DEFAULT_MODEL__"
         body = _render_home_html(base_url, "/__DEFAULT_MODEL__")

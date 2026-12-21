@@ -77,12 +77,15 @@ async def refresh_prices() -> None:
     await asyncio.to_thread(persist_catalog, prices)
 
 
-async def maintain_telemetry(update_prices: bool) -> None:
+async def maintain_telemetry(update_prices: bool, purge_usage: bool) -> None:
     from .telemetry import purge_expired
 
+    if not update_prices and not purge_usage:
+        return
     while True:
         try:
-            await asyncio.to_thread(purge_expired)
+            if purge_usage:
+                await asyncio.to_thread(purge_expired)
             if update_prices:
                 await refresh_prices()
         except (

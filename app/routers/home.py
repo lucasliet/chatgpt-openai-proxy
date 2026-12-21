@@ -11,6 +11,7 @@ de tradução e índice).
 import html
 import re
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
@@ -33,7 +34,9 @@ router = APIRouter()
 async def home_page(request: Request):
     root_path = request.scope.get("root_path", "").rstrip("/")
     base_url = request.base_url.replace(path=root_path)
-    return _render_home_html(str(base_url).rstrip("/"), root_path)
+    return _render_home_html(
+        str(base_url).rstrip("/"), root_path, request.app.state.settings.usage_retention_mode
+    )
 
 
 @router.get("/favicon.svg", include_in_schema=False)
@@ -109,7 +112,20 @@ section[id] { scroll-margin-top: 1.5rem; }
 """
 
 
-def _render_home_html(base_url: str, root_path: str = "") -> str:
+def _render_home_html(
+    base_url: str,
+    root_path: str = "",
+    usage_retention_mode: Literal["application", "external"] = "application",
+) -> str:
+    retention_policy = (
+        "Agregados expirados são removidos a cada hora por um agendamento externo gerenciado "
+        "pelo banco, mesmo com o serviço desligado. A exclusão segue a hora UTC e pode atrasar "
+        "se uma execução falhar; não é instantânea no vencimento."
+        if usage_retention_mode == "external"
+        else "Agregados expirados são removidos na inicialização e a cada hora enquanto o "
+        "serviço está ativo; se estiver desligado, a limpeza ocorre no próximo início. A "
+        "exclusão segue a hora UTC e não é instantânea no vencimento."
+    )
     page_html = (
         """<!doctype html>
 <html lang="pt-BR">
@@ -341,7 +357,7 @@ def _render_home_html(base_url: str, root_path: str = "") -> str:
       <p><strong>Retenção:</strong></p>
       <ul>
         <li>Dados de cadastro, credenciais e API keys ficam no banco <strong>enquanto a conta existir</strong>.</li>
-        <li>A telemetria fica disponível por <strong>até 30 dias</strong>. Agregados expirados são removidos na inicialização e a cada hora enquanto o serviço está ativo; se estiver desligado, a limpeza ocorre no próximo início.</li>
+        <li>A telemetria fica disponível por <strong>até 30 dias</strong>. __USAGE_RETENTION_POLICY__</li>
         <li>Para remover o cadastro e a telemetria antes disso, use <a href="#logout">/logout</a>, conforme descrito acima. Backups e logs de infraestrutura seguem as políticas da hospedagem.</li>
       </ul>
       <p><strong>Proteção das credenciais:</strong> a chave Fernet fica separada do banco, em variável de ambiente ou arquivo local protegido. As API keys são armazenadas como hash. Essas medidas reduzem o risco em caso de vazamento do banco, mas não substituem a proteção do servidor e de seus segredos.</p>
@@ -401,9 +417,10 @@ def _render_home_html(base_url: str, root_path: str = "") -> str:
         "__DEFAULT_MODEL__": html.escape(ALLOWED_MODELS[0], quote=True),
         "__PROXY_BASE_URL__": html.escape(base_url, quote=True),
         "__FAVICON_LINK__": favicon_link(html.escape(root_path, quote=True)),
+        "__USAGE_RETENTION_POLICY__": retention_policy,
     }
     return re.sub(
-        r"__DEFAULT_MODEL__|__PROXY_BASE_URL__|__FAVICON_LINK__",
+        r"__DEFAULT_MODEL__|__PROXY_BASE_URL__|__FAVICON_LINK__|__USAGE_RETENTION_POLICY__",
         lambda match: replacements[match.group()],
         page_html,
     )

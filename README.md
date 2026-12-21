@@ -87,7 +87,7 @@ Persistimos apenas agregados por usuário, hora UTC e modelo efetivamente execut
 
 Os painéis têm filtros Hoje/7 dias/30 dias, gráfico horário por modelo e detalhamento de tokens e custo. Preços vêm do catálogo público OpenAI em `https://models.dev/api.json`, atualizado em runtime a cada 24h e persistido no banco. Falhas mantêm o último catálogo válido e tentam novamente na próxima manutenção horária, sem bloquear inferência. A estimativa considera entrada não cacheada, cache, saída e faixas de contexto; reasoning e cache não são somados duas vezes. **É uma referência equivalente de API, não cobrança da assinatura ChatGPT.** Modelos sem correspondência exata e chamadas sem uso ficam sem estimativa; totais podem ser parciais. Preços novos não recalculam o histórico. Nenhum dado do usuário é enviado ao models.dev.
 
-**Retenção:** telemetria acessível por até 30 dias, com remoção automática de agregados expirados na inicialização e a cada hora enquanto o serviço está ativo. Com a aplicação desligada, a limpeza ocorre no próximo boot. `/logout` e exclusão administrativa removem também os agregados do banco ativo e invalidam o acesso ao dashboard. Dados cadastrais e credenciais permanecem enquanto a conta existir. Backups e logs de infraestrutura seguem as políticas da hospedagem. A política pública está em `/#privacidade`.
+**Retenção:** a política fixa é de 30 dias, com corte inclusivo por hora UTC. No modo padrão `USAGE_RETENTION_MODE=application`, agregados expirados são removidos na inicialização e a cada hora enquanto o serviço está ativo; com a aplicação desligada, a limpeza ocorre no próximo boot. No modo `external`, uma Neon Function agendada executa a mesma exclusão a cada hora, independentemente das instâncias do proxy e com scale to zero. Esse modo exige PostgreSQL e provisionamento prévio descrito em [`infra/neon`](infra/neon/README.md); não é ativado apenas pela presença de `DATABASE_URL`. Nenhum dos modos é um TTL instantâneo: falhas podem atrasar a exclusão até uma execução posterior. `/logout` e exclusão administrativa continuam removendo todos os agregados da conta imediatamente e invalidando o dashboard. Dados cadastrais e credenciais permanecem enquanto a conta existir. Backups e logs de infraestrutura seguem as políticas da hospedagem. A política pública em `/#privacidade` descreve o modo configurado.
 
 ### Rotação de API key
 
@@ -187,6 +187,7 @@ A resposta é o JSON do backend, com o PNG em `data[0].b64_json` (validado com P
 | `ADMIN_API_KEY` | — (gerada no boot) | Chave dos endpoints `/admin/*` |
 | `COOKIE_SECRET` | dev | Segredo das sessões web; dashboard exige segredo aleatório de pelo menos 32 caracteres, compartilhado entre réplicas |
 | `PRICING_ENABLED` | `true` | Atualização runtime do catálogo models.dev; `false` desliga consultas externas, preservando telemetria e preços já persistidos |
+| `USAGE_RETENTION_MODE` | `application` | `application` limpa no boot/hora; `external` delega à Neon Function provisionada e só aceita PostgreSQL |
 | `CODEX_BASE_URL` | `https://chatgpt.com/backend-api/codex` | Backend do plano ChatGPT |
 | `CODEX_USAGE_URL` | `https://chatgpt.com/backend-api/wham/usage` | Consulta interna de limites da conta Codex |
 | `LIVE_SIDEBAND_BASE_URL` | `wss://api.openai.com/v1` | Canal de controle (sideband) do GPT-Live |
@@ -206,6 +207,17 @@ uv sync                 # instala deps (inclui grupo dev)
 uv run pytest           # upstream Codex e catálogo de preços mockados
 uv run fastapi dev      # servidor com reload
 ```
+
+A Neon Function tem dependências e lock próprios. Suas verificações são independentes do proxy Python:
+
+```bash
+npm --prefix infra/neon ci
+npm --prefix infra/neon run check
+npm --prefix infra/neon run format:check
+npm --prefix infra/neon test
+```
+
+Sem `TEST_DATABASE_URL`, o teste de integração PostgreSQL é ignorado; o CI o executa com um serviço descartável. Para provisionar ou ativar a retenção externa, siga [`infra/neon/README.md`](infra/neon/README.md).
 
 Arquitetura:
 
