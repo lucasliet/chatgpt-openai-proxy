@@ -525,3 +525,34 @@ class TestImageIntegrityValidation:
         # Then
         assert response.status_code == 502
         assert response.json()["error"]["code"] == "invalid_image_response"
+
+
+class TestImageDecompressionBomb:
+    @respx.mock
+    def test_imagem_com_dimensoes_excessivas_retorna_502(self, client, auth_headers, monkeypatch):
+        # Given
+        import base64 as b64
+        import struct
+        import zlib
+
+        # PNG mínimo com IHDR declarando 100000x100000 (acima do limite Pillow)
+        ihdr = struct.pack(">IIBBBBB", 100000, 100000, 8, 2, 0, 0, 0)
+        ihdr_crc = zlib.crc32(b"IHDR" + ihdr) & 0xFFFFFFFF
+        png = (
+            b"\x89PNG\r\n\x1a\n"
+            + struct.pack(">I", len(ihdr))
+            + b"IHDR"
+            + ihdr
+            + struct.pack(">I", ihdr_crc)
+        )
+        monkeypatch.setattr("PIL.Image.MAX_IMAGE_PIXELS", 1000)
+        respx.post(GENERATIONS_URL).mock(
+            return_value=Response(200, json={"data": [{"b64_json": b64.b64encode(png).decode()}]})
+        )
+
+        # When
+        response = client.post("/v1/images/generations", headers=auth_headers, json={"prompt": "x"})
+
+        # Then
+        assert response.status_code == 502
+        assert response.json()["error"]["code"] == "invalid_image_response"

@@ -273,7 +273,7 @@ def _looks_like_image(data: bytes) -> bool:
     try:
         with Image.open(BytesIO(data)) as image:
             image.verify()
-    except (UnidentifiedImageError, OSError, ValueError):
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError, SyntaxError):
         return False
     return True
 

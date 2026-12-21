@@ -297,18 +297,35 @@ def _error_from_response(
 
 
 def _is_valid_sdp_answer(sdp: str) -> bool:
-    """Exige a estrutura mínima de negociação SDP (RFC 4566).
+    """Valida versão, campos obrigatórios e sintaxe mínima de um SDP answer (RFC 4566).
 
-    Uma resposta truncada que começa com ``v=0`` mas não tem seções de mídia
-    não permite ao cliente WebRTC negociar áudio.
+    Exige ``v=0`` na primeira linha, campos ``o=``/``s=``/``t=`` não-vazios na
+    seção de sessão e ao menos uma linha ``m=`` com mídia, porta, protocolo e
+    formato — a estrutura mínima para o cliente WebRTC negociar áudio.
     """
-    lines = {
-        line.split("=", 1)[0].strip()
-        for line in sdp.lstrip("\ufeff").replace("\r\n", "\n").split("\n")
-        if "=" in line
-    }
-    required_session = {"v", "o", "s", "t"}
-    return required_session.issubset(lines) and "m" in lines
+    lines = sdp.lstrip("\ufeff").replace("\r\n", "\n").split("\n")
+    if not lines or lines[0].strip() != "v=0":
+        return False
+
+    session_fields: dict[str, str] = {}
+    has_media = False
+    seen_media = False
+    for line in lines[1:]:
+        line = line.strip()
+        if "=" not in line:
+            continue
+        field, _, value = line.partition("=")
+        if field == "m":
+            seen_media = True
+            parts = value.split()
+            if len(parts) >= 4 and parts[0] and parts[1] and parts[2] and parts[3]:
+                has_media = True
+        elif field in {"o", "s", "t"}:
+            if seen_media:
+                return False
+            session_fields[field] = value.strip()
+
+    return all(session_fields.get(f) for f in ("o", "s", "t")) and has_media
 
 
 async def create_live_call(
