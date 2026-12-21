@@ -481,16 +481,32 @@ class TestImageSignatureValidation:
         assert response.json()["error"]["code"] == "invalid_image_response"
 
     @respx.mock
+    def test_png_valido_passa(self, client, auth_headers):
+        # Given
+        import base64 as b64
+
+        good_b64 = b64.b64encode(PNG_BYTES).decode()
+        respx.post(GENERATIONS_URL).mock(
+            return_value=Response(200, json={"data": [{"b64_json": good_b64}]})
+        )
+
+        # When
+        response = client.post("/v1/images/generations", headers=auth_headers, json={"prompt": "x"})
+
+        # Then
+        assert response.status_code == 200
+
+    @respx.mock
     @pytest.mark.parametrize(
         "payload",
         [
-            _make_image("WEBP"),
-            PNG_BYTES,
             _make_image("JPEG"),
+            _make_image("WEBP"),
+            _make_image("GIF"),
         ],
-        ids=["webp", "png", "jpeg"],
+        ids=["jpeg", "webp", "gif"],
     )
-    def test_imagem_valida_passa(self, client, auth_headers, payload):
+    def test_formato_nao_png_e_recusado(self, client, auth_headers, payload):
         # Given
         import base64 as b64
 
@@ -503,7 +519,8 @@ class TestImageSignatureValidation:
         response = client.post("/v1/images/generations", headers=auth_headers, json={"prompt": "x"})
 
         # Then
-        assert response.status_code == 200
+        assert response.status_code == 502
+        assert response.json()["error"]["code"] == "invalid_image_response"
 
 
 class TestImageIntegrityValidation:
@@ -548,6 +565,47 @@ class TestImageDecompressionBomb:
         monkeypatch.setattr("PIL.Image.MAX_IMAGE_PIXELS", 1000)
         respx.post(GENERATIONS_URL).mock(
             return_value=Response(200, json={"data": [{"b64_json": b64.b64encode(png).decode()}]})
+        )
+
+        # When
+        response = client.post("/v1/images/generations", headers=auth_headers, json={"prompt": "x"})
+
+        # Then
+        assert response.status_code == 502
+        assert response.json()["error"]["code"] == "invalid_image_response"
+
+
+class TestImagePixelDecoding:
+    @respx.mock
+    def test_jpeg_truncado_nos_dados_retorna_502(self, client, auth_headers):
+        # Given
+        import base64 as b64
+
+        jpeg_bytes = _make_image("JPEG")
+        truncated = jpeg_bytes[: len(jpeg_bytes) // 2]
+        respx.post(GENERATIONS_URL).mock(
+            return_value=Response(
+                200, json={"data": [{"b64_json": b64.b64encode(truncated).decode()}]}
+            )
+        )
+
+        # When
+        response = client.post("/v1/images/generations", headers=auth_headers, json={"prompt": "x"})
+
+        # Then
+        assert response.status_code == 502
+        assert response.json()["error"]["code"] == "invalid_image_response"
+
+    @respx.mock
+    def test_png_truncado_nos_pixels_retorna_502(self, client, auth_headers):
+        # Given
+        import base64 as b64
+
+        truncated = PNG_BYTES[: len(PNG_BYTES) * 3 // 4]
+        respx.post(GENERATIONS_URL).mock(
+            return_value=Response(
+                200, json={"data": [{"b64_json": b64.b64encode(truncated).decode()}]}
+            )
         )
 
         # When

@@ -174,7 +174,7 @@ curl https://<app>.fastapicloud.dev/v1/images/edits \
   -d '{"prompt": "combine as referências", "images": [{"image_url": "data:image/png;base64,..."}]}'
 ```
 
-A resposta é o JSON do backend, com o PNG em `data[0].b64_json`. `background` aceita `opaque` (default) ou `transparent`; `quality`/`size` são repassados como vieram. `image_url` só aceita data URLs `data:image/...;base64,...` — o proxy não busca URLs remotas. A geração pode levar dezenas de segundos: o proxy aguarda até 5 minutos e limita o corpo da requisição a 32 MiB. Erros do upstream preservam `Retry-After` e não expõem tokens nem o Account ID. As rotas não gravam telemetria (o backend não informa `usage`).
+A resposta é o JSON do backend, com o PNG em `data[0].b64_json` (validado com Pillow: formato, estrutura e pixels). `background` aceita `opaque` (default) ou `transparent`; `quality`/`size` são repassados como vieram. `image_url` só aceita data URLs `data:image/...;base64,...` — o proxy não busca URLs remotas. A geração pode levar dezenas de segundos: o proxy aguarda até 5 minutos e limita o corpo da requisição a 32 MiB. Erros do upstream preservam `Retry-After` e não expõem tokens nem o Account ID. As rotas não gravam telemetria (o backend não informa `usage`).
 
 ## Configuração
 

@@ -260,11 +260,11 @@ async def _read_capped(response: httpx.Response, limit: int) -> tuple[bytes, boo
 
 
 def _looks_like_image(data: bytes) -> bool:
-    """Decodifica a imagem com Pillow para validar integridade, não só a assinatura.
+    """Decodifica a imagem com Pillow para validar integridade completa.
 
-    Arquivos truncados ou com estrutura inválida são rejeitados mesmo quando
-    os magic bytes conferem. ``verify()`` consome o arquivo sem decodificar
-    pixels, cobrindo chunks obrigatórios (IHDR/IDAT/IEND no PNG, etc.).
+    O backend de imagens do Codex retorna PNG; qualquer outro formato é
+    rejeitado. ``verify()`` valida a estrutura do container e ``load()``
+    decodifica os pixels, cobrindo arquivos truncados nos dados da imagem.
     """
     from io import BytesIO
 
@@ -272,8 +272,18 @@ def _looks_like_image(data: bytes) -> bool:
 
     try:
         with Image.open(BytesIO(data)) as image:
+            if image.format != "PNG":
+                return False
             image.verify()
-    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError, SyntaxError):
+        with Image.open(BytesIO(data)) as image:
+            image.load()
+    except (
+        UnidentifiedImageError,
+        OSError,
+        ValueError,
+        Image.DecompressionBombError,
+        SyntaxError,
+    ):
         return False
     return True
 
