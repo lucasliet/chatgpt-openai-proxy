@@ -57,6 +57,7 @@ Por padrão, as variáveis injetadas pelo Neon usam `neondb_owner`. Para aplicar
 GRANT CONNECT ON DATABASE your_database TO usage_purge;
 GRANT USAGE ON SCHEMA public TO usage_purge;
 GRANT DELETE ON public.proxy_usage TO usage_purge;
+GRANT SELECT (hour) ON public.proxy_usage TO usage_purge;
 ```
 
 Não conceda acesso a `proxy_user`, API keys, catálogo de preços ou credenciais OAuth. Não configure na Function `ADMIN_API_KEY`, `TOKEN_ENCRYPTION_KEY` nem keys do proxy.

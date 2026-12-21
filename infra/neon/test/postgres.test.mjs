@@ -26,6 +26,42 @@ async function createTemporaryDatabase(admin, databaseName) {
 }
 
 /**
+ * Creates the least-privilege login documented for the production Function.
+ * @param admin Administrative connection used for database-level grants.
+ * @param owner Owner connection to the isolated database.
+ * @param details Random role name, password, and target database.
+ * @returns Nothing; grants are persisted in PostgreSQL.
+ */
+async function createRestrictedRole(admin, owner, details) {
+  const { databaseName, roleName, password } = details;
+  await admin.query(
+    `CREATE ROLE "${roleName}" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD '${password}'`,
+  );
+  await admin.query(
+    `GRANT CONNECT ON DATABASE "${databaseName}" TO "${roleName}"`,
+  );
+  await owner.query(`GRANT USAGE ON SCHEMA public TO "${roleName}"`);
+  await owner.query(`GRANT DELETE ON public.proxy_usage TO "${roleName}"`);
+  await owner.query(
+    `GRANT SELECT (hour) ON public.proxy_usage TO "${roleName}"`,
+  );
+}
+
+/**
+ * Builds a connection URL for the restricted Function role.
+ * @param isolatedUrl URL of the temporary database.
+ * @param roleName Restricted login created for this test.
+ * @param password Random disposable password for the role.
+ * @returns A role-scoped connection URL.
+ */
+function restrictedConnectionUrl(isolatedUrl, roleName, password) {
+  const url = new URL(isolatedUrl);
+  url.username = roleName;
+  url.password = password;
+  return url.toString();
+}
+
+/**
  * Seeds buckets before, exactly at, and after the current database cutoff.
  * @param pool Connection to the isolated test database.
  * @returns The database cutoff and the sole bucket expected to survive.
@@ -43,33 +79,91 @@ async function seedBoundaryRows(pool) {
   return { cutoff, after };
 }
 
+/**
+ * Verifies that the role has only the grants required by the fixed SQL.
+ * @param owner Owner connection used to inspect effective privileges.
+ * @param roleName Restricted role created for the test.
+ * @returns Nothing; assertions throw when a privilege is missing or excessive.
+ */
+async function assertRestrictedPrivileges(owner, roleName) {
+  const {
+    rows: [privileges],
+  } = await owner.query(
+    `SELECT
+       has_table_privilege($1, 'public.proxy_usage', 'DELETE') AS can_delete,
+       has_table_privilege($1, 'public.proxy_usage', 'INSERT') AS can_insert,
+       has_table_privilege($1, 'public.proxy_usage', 'UPDATE') AS can_update,
+       has_column_privilege($1, 'public.proxy_usage', 'hour', 'SELECT') AS can_read_hour,
+       has_table_privilege($1, 'public.proxy_user', 'SELECT') AS can_read_credentials`,
+    [roleName],
+  );
+  assert.deepEqual(privileges, {
+    can_delete: true,
+    can_insert: false,
+    can_update: false,
+    can_read_hour: true,
+    can_read_credentials: false,
+  });
+  const {
+    rows: [attributes],
+  } = await owner.query(
+    "SELECT rolsuper, rolcreatedb, rolcreaterole, rolinherit FROM pg_roles WHERE rolname = $1",
+    [roleName],
+  );
+  assert.deepEqual(attributes, {
+    rolsuper: false,
+    rolcreatedb: false,
+    rolcreaterole: false,
+    rolinherit: false,
+  });
+}
+
 test(
-  "deletes the inclusive UTC boundary safely across time zones and concurrent runs",
+  "deletes the inclusive UTC boundary safely with a restricted role",
   { skip: !testDatabaseUrl },
   async () => {
-    const databaseName = `usage_purge_${randomUUID().replaceAll("-", "")}`;
+    const suffix = randomUUID().replaceAll("-", "");
+    const databaseName = `usage_purge_${suffix}`;
+    const roleName = `usage_purge_role_${suffix}`;
+    const password = randomUUID().replaceAll("-", "");
     const admin = new Client({ connectionString: testDatabaseUrl });
     const pools = [];
     await admin.connect();
     try {
       const isolatedUrl = await createTemporaryDatabase(admin, databaseName);
+      const owner = new Pool({ connectionString: isolatedUrl });
+      pools.push(owner);
+      await owner.query(
+        "CREATE TABLE public.proxy_usage (hour timestamptz PRIMARY KEY)",
+      );
+      await owner.query(
+        "CREATE TABLE public.proxy_user (id integer PRIMARY KEY, access_token text)",
+      );
+      await createRestrictedRole(admin, owner, {
+        databaseName,
+        roleName,
+        password,
+      });
+      await assertRestrictedPrivileges(owner, roleName);
+
       for (const timeZone of ["UTC", "America/New_York"]) {
-        const pool = new Pool({
-          connectionString: isolatedUrl,
+        const restricted = new Pool({
+          connectionString: restrictedConnectionUrl(
+            isolatedUrl,
+            roleName,
+            password,
+          ),
           options: `-c TimeZone=${timeZone}`,
         });
-        pools.push(pool);
-        await pool.query(
-          "CREATE TABLE IF NOT EXISTS public.proxy_usage (hour timestamptz PRIMARY KEY)",
-        );
-        await pool.query("TRUNCATE public.proxy_usage");
-        const { cutoff, after } = await seedBoundaryRows(pool);
+        pools.push(restricted);
+        await owner.query("TRUNCATE public.proxy_usage");
+        const { cutoff, after } = await seedBoundaryRows(owner);
 
         const concurrent = await Promise.all([
-          purgeExpiredUsage(pool),
-          purgeExpiredUsage(pool),
+          purgeExpiredUsage(restricted),
+          purgeExpiredUsage(restricted),
         ]);
-        const repeated = await purgeExpiredUsage(pool);
+        const repeated = await purgeExpiredUsage(restricted);
 
         assert.equal(
           concurrent.reduce((total, result) => total + result.deletedCount, 0),
@@ -80,18 +174,21 @@ test(
           [cutoff.toISOString(), cutoff.toISOString()],
         );
         assert.equal(repeated.deletedCount, 0);
-        const { rows } = await pool.query(
+        const { rows } = await owner.query(
           "SELECT hour FROM public.proxy_usage",
         );
         assert.deepEqual(rows, [{ hour: after }]);
         const {
           rows: [{ timezone }],
-        } = await pool.query("SELECT current_setting('TimeZone') AS timezone");
+        } = await restricted.query(
+          "SELECT current_setting('TimeZone') AS timezone",
+        );
         assert.equal(timezone, timeZone);
       }
     } finally {
       await Promise.all(pools.map((pool) => pool.end()));
       await admin.query(`DROP DATABASE IF EXISTS "${databaseName}"`);
+      await admin.query(`DROP ROLE IF EXISTS "${roleName}"`);
       await admin.end();
     }
   },
