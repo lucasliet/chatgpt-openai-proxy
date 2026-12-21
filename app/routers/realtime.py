@@ -15,6 +15,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket
 from fastapi.responses import Response
+from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session
 
 from ..config import get_settings
@@ -148,14 +149,25 @@ def _http_error(error: HTTPException) -> GatewayError:
     )
 
 
+def _is_key_active(api_key_id: int) -> bool:
+    with Session(get_engine()) as session:
+        key = session.get(ApiKey, api_key_id)
+        return key is not None and key.revoked_at is None
+
+
 async def _wait_for_key_revocation(api_key_id: int) -> None:
-    """Termina quando a API key da chamada deixa de existir ou é revogada."""
+    """Termina quando a API key da chamada deixa de existir ou é revogada.
+
+    A consulta roda em thread para não bloquear o event loop. Falha transitória
+    do banco não derruba a chamada: a verificação é repetida no próximo ciclo.
+    """
     while True:
         await asyncio.sleep(KEY_REVOCATION_CHECK_INTERVAL_S)
-        with Session(get_engine()) as session:
-            key = session.get(ApiKey, api_key_id)
-            if key is None or key.revoked_at is not None:
+        try:
+            if not await asyncio.to_thread(_is_key_active, api_key_id):
                 return
+        except SQLAlchemyError:
+            logger.warning("live key revocation check failed; retrying next cycle")
 
 
 async def _authenticate_sideband(

@@ -1,11 +1,23 @@
 """Leitura de corpos JSON com teto de tamanho, para os gateways nativos."""
 
 import json
+import math
 from typing import Any
 
 from fastapi import Request
 
 from .gateway_errors import GatewayError, validation_error
+
+
+def _reject_constant(name: str) -> Any:
+    raise ValueError(f"constante JSON não padrão: {name}")
+
+
+def _parse_finite_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"número fora do intervalo: {text}")
+    return value
 
 
 def _too_large(limit: int) -> GatewayError:
@@ -32,7 +44,11 @@ async def read_json_object(request: Request, limit: int) -> dict[str, Any]:
         chunks.append(chunk)
 
     try:
-        body = json.loads(b"".join(chunks))
+        body = json.loads(
+            b"".join(chunks),
+            parse_constant=_reject_constant,
+            parse_float=_parse_finite_float,
+        )
     except ValueError as error:
         raise validation_error(
             "invalid_json", "Corpo da requisição deve ser um objeto JSON válido."

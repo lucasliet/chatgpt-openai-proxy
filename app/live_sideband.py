@@ -31,6 +31,7 @@ SIDEBAND_JOIN_ATTEMPTS = 4
 SIDEBAND_RETRY_BACKOFF_S = (0.1, 0.3, 0.8)
 CLOSE_REASON_MAX_BYTES = 123
 GOING_AWAY = 1001
+NO_STATUS_RECEIVED = 1005
 MESSAGE_TOO_BIG = 1009
 INTERNAL_ERROR = 1011
 
@@ -51,10 +52,16 @@ def clamp_close_reason(reason: str) -> str:
 
 
 def sendable_close_frame(code: int | None, reason: str = "") -> CloseFrame:
-    """Converte um close recebido em um frame que pode ser reenviado ao outro lado."""
+    """Converte um close recebido em um frame que pode ser reenviado ao outro lado.
+
+    Close sem código (1005) é encerramento normal; códigos reservados como 1006
+    (queda sem close frame) viram 1011 para o outro lado não os ler como sucesso.
+    """
     if code in _STANDARD_CLOSE_CODES or (code is not None and 3000 <= code <= 4999):
         return CloseFrame(code, clamp_close_reason(reason))
-    return CloseFrame(1000)
+    if code is None or code == NO_STATUS_RECEIVED:
+        return CloseFrame(1000)
+    return CloseFrame(INTERNAL_ERROR, "connection closed abnormally")
 
 
 def _sideband_error(response_status: int, body: bytes, retry_after: str | None) -> GatewayError:
@@ -143,7 +150,8 @@ async def _client_to_upstream(
         payload = message.get("text")
         if payload is None:
             payload = message.get("bytes") or b""
-        if len(payload) > MAX_SIDEBAND_MESSAGE_BYTES:
+        size = len(payload.encode("utf-8")) if isinstance(payload, str) else len(payload)
+        if size > MAX_SIDEBAND_MESSAGE_BYTES:
             return CloseFrame(MESSAGE_TOO_BIG, "message too big")
         try:
             await upstream.send(payload)
@@ -168,10 +176,9 @@ async def _upstream_to_client(
 
 
 def _frame_from_closed(closed: ConnectionClosed) -> CloseFrame:
-    frame = closed.rcvd or closed.sent
-    if frame is None:
-        return CloseFrame(1000)
-    return sendable_close_frame(frame.code, frame.reason)
+    if closed.rcvd is None:
+        return CloseFrame(INTERNAL_ERROR, "connection closed abnormally")
+    return sendable_close_frame(closed.rcvd.code, closed.rcvd.reason)
 
 
 async def _close_quietly(websocket: WebSocket, frame: CloseFrame) -> None:

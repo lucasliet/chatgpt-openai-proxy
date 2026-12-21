@@ -219,7 +219,11 @@ def build_live_headers(
 
 def parse_call_id(location: str, session_header: str) -> str:
     """Extrai o call_id de ``Location`` (``.../calls/{id}``) ou ``OpenAI-Session-ID``."""
-    segments = [part for part in urlsplit(location.strip()).path.split("/") if part]
+    try:
+        path = urlsplit(location.strip()).path
+    except ValueError:
+        path = ""
+    segments = [part for part in path.split("/") if part]
     if len(segments) >= 2 and segments[-2] in {"calls", "live"}:
         candidate = segments[-1].strip()
         if _is_valid_call_id(candidate):

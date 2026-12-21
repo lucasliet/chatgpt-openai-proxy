@@ -163,6 +163,14 @@ class TestLiveIdentifiers:
         # Then
         assert call_id == expected
 
+    def test_location_malformado_cai_no_header_alternativo(self):
+        # Given
+        # When
+        call_id = parse_call_id("http://[", "hdr-5")
+
+        # Then
+        assert call_id == "hdr-5"
+
     def test_parse_call_id_sem_id_valido(self):
         # Given
         # When
@@ -238,7 +246,15 @@ class TestLiveHeaders:
 class TestCloseFrames:
     @pytest.mark.parametrize(
         "code, expected",
-        [(1000, 1000), (1001, 1001), (4000, 4000), (1005, 1000), (1006, 1000), (None, 1000)],
+        [
+            (1000, 1000),
+            (1001, 1001),
+            (4000, 4000),
+            (1005, 1000),
+            (None, 1000),
+            (1006, 1011),
+            (1015, 1011),
+        ],
     )
     def test_codigos_reenviaveis(self, code, expected):
         # Given
