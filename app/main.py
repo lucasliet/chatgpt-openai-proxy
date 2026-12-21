@@ -68,20 +68,28 @@ def _bootstrap_admin_key(settings: Settings) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    settings = app.state.settings
+    application_retention = settings.usage_retention_mode == "application"
     init_db()
-    await asyncio.to_thread(purge_expired)
-    _bootstrap_admin_key(app.state.settings)
-    db_target = resolved_database_url(app.state.settings).split("@")[-1]  # oculta credenciais
+    if application_retention:
+        await asyncio.to_thread(purge_expired)
+    _bootstrap_admin_key(settings)
+    db_target = resolved_database_url(settings).split("@")[-1]  # oculta credenciais
     logger.info("Proxy pronto (engine=%s, db=%s)", app.state.engine.name, db_target)
-    maintenance = asyncio.create_task(maintain_telemetry(app.state.settings.pricing_enabled))
+    maintenance = None
+    if settings.pricing_enabled or application_retention:
+        maintenance = asyncio.create_task(
+            maintain_telemetry(settings.pricing_enabled, application_retention)
+        )
     app.state.live_calls.bind_loop(asyncio.get_running_loop())
     live_purge = asyncio.create_task(purge_live_calls(app.state.live_calls))
+    background_tasks = [task for task in (maintenance, live_purge) if task is not None]
     try:
         yield
     finally:
-        for task in (maintenance, live_purge):
+        for task in background_tasks:
             task.cancel()
-        for task in (maintenance, live_purge):
+        for task in background_tasks:
             try:
                 await task
             except asyncio.CancelledError:

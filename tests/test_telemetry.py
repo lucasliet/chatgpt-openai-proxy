@@ -1,7 +1,7 @@
 import asyncio
 import json
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -212,15 +212,31 @@ def test_should_not_attribute_old_stream_to_recreated_account(client):
     assert buckets() == []
 
 
-def test_should_purge_expired_hourly_buckets(client):
+def test_should_purge_expired_hourly_buckets_at_inclusive_cutoff(client, monkeypatch):
     user_id = create_user_with_credentials(client, "alice")
-    now = utcnow().replace(minute=0, second=0, microsecond=0)
+    now = datetime(2026, 10, 4, 12, 34, tzinfo=UTC)
+    cutoff = datetime(2026, 9, 4, 12, 0, tzinfo=UTC)
+    monkeypatch.setattr("app.telemetry.utcnow", lambda: now)
     with Session(get_engine()) as session:
-        session.add(UsageBucket(user_id=user_id, hour=now - timedelta(days=31), model="old"))
-        session.add(UsageBucket(user_id=user_id, hour=now, model="new"))
+        session.add(UsageBucket(user_id=user_id, hour=cutoff - timedelta(hours=1), model="expired"))
+        session.add(UsageBucket(user_id=user_id, hour=cutoff, model="at_cutoff"))
+        session.add(UsageBucket(user_id=user_id, hour=cutoff + timedelta(hours=1), model="new"))
         session.commit()
+
     purge_expired()
+    purge_expired()
+
     assert [bucket.model for bucket in buckets()] == ["new"]
+
+
+def test_should_allow_purging_empty_buckets_repeatedly(client, monkeypatch):
+    now = datetime(2026, 10, 4, 12, 34, tzinfo=UTC)
+    monkeypatch.setattr("app.telemetry.utcnow", lambda: now)
+
+    purge_expired()
+    purge_expired()
+
+    assert buckets() == []
 
 
 @pytest.mark.parametrize(

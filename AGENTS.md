@@ -9,6 +9,7 @@
 - CI usa `uv sync --frozen` -> `uv run pytest` em `.github/workflows/ci.yml`.
 - Lint/format: `uv run ruff check app tests` e `uv run ruff format app tests` (config em `[tool.ruff]` no `pyproject.toml`, line-length 100; CI roda `check` e `format --check` antes dos testes).
 - Teste focado: `uv run pytest tests/test_api.py::TestLoginFlow`.
+- Neon Function (componente TypeScript isolado com lock próprio): `npm --prefix infra/neon ci`; verificação com `npm --prefix infra/neon run check`, `npm --prefix infra/neon run format:check` e `npm --prefix infra/neon test`. O CI define `TEST_DATABASE_URL` para validar o SQL em PostgreSQL descartável; sem essa env o teste de integração é explicitamente ignorado.
 
 ## Modelo de autenticação (não quebrar)
 
@@ -31,7 +32,7 @@
 
 - `app/telemetry.py` captura `usage` do Codex antes dos conversores, nos três endpoints, streaming ou não. Persistir apenas agregados por usuário/hora UTC/modelo efetivo, sem conteúdo, IPs, payloads ou ferramentas. Ausência de `usage` é desconhecida, não consumo medido de zero.
 - `proxy_usage` usa upsert atômico e FK `ON DELETE CASCADE`. A captura inclui a criação da conta para descartar escritas de streams após exclusão/recriação. Cache integra tokens de entrada; reasoning integra saída — não somar novamente.
-- Retenção de 30 dias, limpeza no boot e a cada hora enquanto ativo. Painéis em `/dashboard` e `/backoffice/users/{id}/usage` compartilham renderização e filtros Hoje/7/30 dias.
+- Retenção fixa de 30 dias, com corte inclusivo por hora UTC. `USAGE_RETENTION_MODE=application` (default) limpa no boot e a cada hora enquanto ativo; `external` desativa apenas a limpeza do proxy e exige PostgreSQL + a Neon Function agendada em `infra/neon`. Não inferir modo externo pelo `DATABASE_URL`; com preços desligados e retenção externa não criar tarefa ociosa. Painéis em `/dashboard` e `/backoffice/users/{id}/usage` compartilham renderização e filtros Hoje/7/30 dias.
 - `app/pricing.py` busca catálogo público OpenAI do models.dev a cada 24h, persistido no banco; falhas preservam catálogo anterior. `PRICING_ENABLED=false` desliga fetch, não telemetria. Custos históricos em USD não são recalculados; modelos sem preço exato ficam sem estimativa. Testes não consultam o catálogo real nem providers reais.
 
 ## FastAPI Cloud

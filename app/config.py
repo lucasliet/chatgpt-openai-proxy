@@ -14,8 +14,11 @@ projeto anterior (`credentials.json`), funciona igual em run local e Docker
 import os
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal, Self
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
 
 
 class Settings(BaseSettings):
@@ -59,6 +62,7 @@ class Settings(BaseSettings):
     upstream_engine: str = "litellm"
 
     pricing_enabled: bool = True
+    usage_retention_mode: Literal["application", "external"] = "application"
 
     oauth_client_id: str = "app_EMoamEEZ73f0CkXaXp7hrann"
     oauth_auth_url: str = "https://auth.openai.com/oauth/authorize"
@@ -67,6 +71,19 @@ class Settings(BaseSettings):
     # Porta do redirect localhost whitelisting pelo fluxo Codex. Só afeta o
     # valor do redirect_uri na URL de autorização e o modo "colar callback".
     oauth_callback_port: int = 1455
+
+    @model_validator(mode="after")
+    def reject_external_retention_on_sqlite(self) -> Self:
+        """Exige um banco externo quando outro agendador assume a retenção."""
+        if self.usage_retention_mode != "external":
+            return self
+        dialect = make_url(resolved_database_url(self)).drivername.split("+", 1)[0]
+        if dialect not in {"postgres", "postgresql"}:
+            raise ValueError(
+                "USAGE_RETENTION_MODE=external requires PostgreSQL; "
+                f"the resolved database dialect is '{dialect}'. Use 'application' for SQLite."
+            )
+        return self
 
 
 @lru_cache
