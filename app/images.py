@@ -259,6 +259,24 @@ async def _read_capped(response: httpx.Response, limit: int) -> tuple[bytes, boo
     return b"".join(chunks), False
 
 
+_IMAGE_MAGIC_SIGNATURES = (
+    b"\x89PNG\r\n\x1a\n",
+    b"\xff\xd8\xff",
+    b"GIF87a",
+    b"GIF89a",
+    b"RIFF",
+    b"<svg",
+    b"<?xml",
+)
+
+
+def _looks_like_image(data: bytes) -> bool:
+    """Verifica assinatura mínima dos formatos de imagem esperados do backend."""
+    if not data:
+        return False
+    return any(data.startswith(signature) for signature in _IMAGE_MAGIC_SIGNATURES)
+
+
 def _has_image(body: bytes) -> bool:
     try:
         payload = json.loads(body)
@@ -267,7 +285,13 @@ def _has_image(body: bytes) -> bool:
     data = payload.get("data") if isinstance(payload, dict) else None
     first = data[0] if isinstance(data, list) and data else None
     image = first.get("b64_json") if isinstance(first, dict) else None
-    return isinstance(image, str) and bool(image.strip())
+    if not isinstance(image, str) or not image.strip():
+        return False
+    try:
+        decoded = base64.b64decode(image, validate=True)
+    except (binascii.Error, ValueError):
+        return False
+    return _looks_like_image(decoded)
 
 
 async def generate_image(

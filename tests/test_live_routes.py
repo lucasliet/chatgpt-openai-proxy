@@ -737,3 +737,86 @@ class TestSideband:
         assert revoked.status_code == 200
         assert closed["type"] == "websocket.close"
         assert closed["code"] == 1001
+
+
+class TestCreateCallResponseContract:
+    @respx.mock
+    def test_timeout_total_mesmo_com_progresso_lento(self, client, auth_headers, monkeypatch):
+        # Given
+        import app.live as live_module
+
+        monkeypatch.setattr(live_module, "LIVE_CALL_CREATE_TIMEOUT", 0.1)
+        route = respx.post(CALLS_URL).mock(return_value=Response(201, text=SDP_ANSWER))
+
+        original_stream = live_module.httpx.AsyncClient.stream
+
+        def slow_stream(self, *args, **kwargs):
+            manager = original_stream(self, *args, **kwargs)
+
+            class SlowResponse:
+                def __init__(self, manager):
+                    self._manager = manager
+                    self._response = None
+                    self.status_code = None
+                    self.headers = None
+
+                async def __aenter__(self):
+                    self._response = await self._manager.__aenter__()
+                    self.status_code = self._response.status_code
+                    self.headers = self._response.headers
+                    return self
+
+                async def __aexit__(self, *exc):
+                    if self._response is not None:
+                        await self._response.aclose()
+                    return False
+
+                async def aiter_bytes(self):
+                    import asyncio
+
+                    for chunk in [b"v=0", b"\r\nmore"]:
+                        await asyncio.sleep(0.07)
+                        yield chunk
+
+            return SlowResponse(manager)
+
+        monkeypatch.setattr(live_module.httpx.AsyncClient, "stream", slow_stream)
+
+        # When
+        response = create_call(client, auth_headers)
+
+        # Then
+        assert response.status_code == 504
+        assert response.json()["error"]["code"] == "live_call_timeout"
+        assert route.call_count == 1
+        monkeypatch.setattr(live_module, "LIVE_CALL_CREATE_TIMEOUT", 20.0)
+        monkeypatch.setattr(live_module.httpx.AsyncClient, "stream", original_stream)
+        respx.post(CALLS_URL).mock(return_value=upstream_call_response())
+        recovered = create_call(client, auth_headers)
+        assert recovered.status_code == 201
+
+    @respx.mock
+    @pytest.mark.parametrize(
+        "content",
+        [b"not an sdp", b"\xff\xfe\x00", b""],
+        ids=["texto", "utf8-invalido", "vazio"],
+    )
+    def test_corpo_nao_sdp_e_recusado_com_502(self, client, auth_headers, content):
+        # Given
+        respx.post(CALLS_URL).mock(
+            return_value=Response(
+                201,
+                content=content,
+                headers={
+                    "Location": f"https://chatgpt.com/backend-api/codex/realtime/calls/{CALL_ID}"
+                },
+            )
+        )
+
+        # When
+        response = create_call(client, auth_headers)
+
+        # Then
+        assert response.status_code == 502
+        assert response.json()["error"]["code"] == "invalid_sdp_response"
+        assert client.app.state.live_calls.get(CALL_ID) is None

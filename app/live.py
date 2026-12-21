@@ -7,6 +7,7 @@ WebRTC flui direto entre o cliente e a OpenAI; o proxy só cria a chamada
 faz o relay do canal de controle (sideband).
 """
 
+import asyncio
 import copy
 import json
 import re
@@ -315,20 +316,21 @@ async def create_live_call(
     owns_client = client is None
     client = client or httpx.AsyncClient(timeout=LIVE_CALL_CREATE_TIMEOUT, follow_redirects=False)
     try:
-        async with client.stream(
-            "POST",
-            f"{base_url.rstrip('/')}/{LIVE_CALL_PATH}",
-            params=LIVE_CALL_QUERY,
-            headers={**headers, "Content-Type": "application/json", "Accept": "*/*"},
-            json={"sdp": sdp, "session": session},
-        ) as response:
-            body = bytearray()
-            async for chunk in response.aiter_bytes():
-                body.extend(chunk)
-                if len(body) > MAX_LIVE_SDP_BYTES:
-                    break
-            status_code, response_headers = response.status_code, response.headers
-    except httpx.TimeoutException as error:
+        async with asyncio.timeout(LIVE_CALL_CREATE_TIMEOUT):
+            async with client.stream(
+                "POST",
+                f"{base_url.rstrip('/')}/{LIVE_CALL_PATH}",
+                params=LIVE_CALL_QUERY,
+                headers={**headers, "Content-Type": "application/json", "Accept": "*/*"},
+                json={"sdp": sdp, "session": session},
+            ) as response:
+                body = bytearray()
+                async for chunk in response.aiter_bytes():
+                    body.extend(chunk)
+                    if len(body) > MAX_LIVE_SDP_BYTES:
+                        break
+                status_code, response_headers = response.status_code, response.headers
+    except (TimeoutError, httpx.TimeoutException) as error:
         raise GatewayError(
             504,
             "Tempo esgotado ao criar a chamada GPT-Live.",
@@ -356,7 +358,23 @@ async def create_live_call(
             "upstream_error",
             "invalid_sdp_response",
         )
+    try:
+        sdp_answer = bytes(body).decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise GatewayError(
+            502,
+            "Resposta do GPT-Live não é um SDP answer UTF-8 válido.",
+            "upstream_error",
+            "invalid_sdp_response",
+        ) from error
+    if not sdp_answer.lstrip("﻿").startswith("v=0"):
+        raise GatewayError(
+            502,
+            "Resposta do GPT-Live não contém um SDP answer válido (v=0).",
+            "upstream_error",
+            "invalid_sdp_response",
+        )
     call_id = parse_call_id(
         response_headers.get("Location", ""), response_headers.get("OpenAI-Session-ID", "")
     )
-    return LiveCallResult(sdp=bytes(body).decode("utf-8", "replace"), call_id=call_id, ids=ids)
+    return LiveCallResult(sdp=sdp_answer, call_id=call_id, ids=ids)

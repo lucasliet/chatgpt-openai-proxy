@@ -16,7 +16,13 @@ from app.images import (
 
 GENERATIONS_URL = "https://chatgpt.com/backend-api/codex/images/generations"
 EDITS_URL = "https://chatgpt.com/backend-api/codex/images/edits"
-PNG_B64 = base64.b64encode(b"\x89PNG-fake-image").decode()
+PNG_BYTES = (
+    b"\x89PNG\r\n\x1a\n"
+    b"\x00\x00\x00\x0dIHDR"
+    b"\x00\x00\x00\x01\x00\x00\x00\x01"
+    b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
+)
+PNG_B64 = base64.b64encode(PNG_BYTES).decode()
 DATA_URL = f"data:image/png;base64,{PNG_B64}"
 UPSTREAM_OK = {"data": [{"b64_json": PNG_B64}]}
 
@@ -397,3 +403,41 @@ class TestImageUpstreamErrors:
         error = response.json()["error"]
         assert error["code"] == "image_generation_unreachable"
         assert "at-acc-alice" not in error["message"]
+
+
+class TestImagePayloadContract:
+    @respx.mock
+    @pytest.mark.parametrize(
+        "b64_value",
+        [
+            "not-base64!!!",
+            "aGVsbG8gd29ybGQ=",
+            "",
+            None,
+        ],
+        ids=["base64-invalido", "nao-e-imagem", "vazio", "nulo"],
+    )
+    def test_b64_json_invalido_retorna_502(self, client, auth_headers, b64_value):
+        # Given
+        respx.post(GENERATIONS_URL).mock(
+            return_value=Response(200, json={"data": [{"b64_json": b64_value}]})
+        )
+
+        # When
+        response = client.post("/v1/images/generations", headers=auth_headers, json={"prompt": "x"})
+
+        # Then
+        assert response.status_code == 502
+        assert response.json()["error"]["code"] == "invalid_image_response"
+
+    @respx.mock
+    def test_png_valido_passa(self, client, auth_headers):
+        # Given
+        respx.post(GENERATIONS_URL).mock(return_value=Response(200, json=UPSTREAM_OK))
+
+        # When
+        response = client.post("/v1/images/generations", headers=auth_headers, json={"prompt": "x"})
+
+        # Then
+        assert response.status_code == 200
+        assert response.json() == UPSTREAM_OK
