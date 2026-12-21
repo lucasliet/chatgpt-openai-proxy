@@ -17,7 +17,15 @@ from app import live_sideband
 
 CALLS_URL = "https://chatgpt.com/backend-api/codex/realtime/calls"
 SDP_OFFER = "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\n"
-SDP_ANSWER = "v=0\r\no=openai 1 1 IN IP4 0.0.0.0\r\ns=answer\r\n"
+SDP_ANSWER = (
+    "v=0\r\n"
+    "o=- 1 1 IN IP4 0.0.0.0\r\n"
+    "s=answer\r\n"
+    "t=0 0\r\n"
+    "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
+    "c=IN IP4 0.0.0.0\r\n"
+    "a=rtpmap:111 opus/48000/2\r\n"
+)
 CALL_ID = "rtc_call_1"
 
 
@@ -802,6 +810,38 @@ class TestCreateCallResponseContract:
         ids=["texto", "utf8-invalido", "vazio"],
     )
     def test_corpo_nao_sdp_e_recusado_com_502(self, client, auth_headers, content):
+        # Given
+        respx.post(CALLS_URL).mock(
+            return_value=Response(
+                201,
+                content=content,
+                headers={
+                    "Location": f"https://chatgpt.com/backend-api/codex/realtime/calls/{CALL_ID}"
+                },
+            )
+        )
+
+        # When
+        response = create_call(client, auth_headers)
+
+        # Then
+        assert response.status_code == 502
+        assert response.json()["error"]["code"] == "invalid_sdp_response"
+        assert client.app.state.live_calls.get(CALL_ID) is None
+
+
+class TestSdpStructureValidation:
+    @respx.mock
+    @pytest.mark.parametrize(
+        "content",
+        [
+            b"v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=answer\r\n",
+            b"v=0\r\ns=x\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",
+            b"v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=x\r\nt=0 0\r\n",
+        ],
+        ids=["sem-midias", "sem-origin", "sem-midias-nem-time"],
+    )
+    def test_sdp_truncado_sem_estrutura_completa_retorna_502(self, client, auth_headers, content):
         # Given
         respx.post(CALLS_URL).mock(
             return_value=Response(

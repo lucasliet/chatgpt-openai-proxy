@@ -9,6 +9,7 @@ dependencies = [
     "httpx>=0.27",
     "itsdangerous>=2.2",
     "litellm>=1.67",
+    "pillow>=13.0.0",
     "psycopg[binary]>=3.2",
     "pydantic-settings>=2.5",
     "sqlmodel>=0.0.22",

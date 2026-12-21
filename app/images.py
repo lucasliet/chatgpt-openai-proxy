@@ -259,23 +259,23 @@ async def _read_capped(response: httpx.Response, limit: int) -> tuple[bytes, boo
     return b"".join(chunks), False
 
 
-_RASTER_SIGNATURES = (
-    b"\x89PNG\r\n\x1a\n",
-    b"\xff\xd8\xff",
-    b"GIF87a",
-    b"GIF89a",
-)
-
-
 def _looks_like_image(data: bytes) -> bool:
-    """Verifica assinatura mínima dos formatos de imagem esperados do backend.
+    """Decodifica a imagem com Pillow para validar integridade, não só a assinatura.
 
-    WebP exige o marcador ``WEBP`` no offset 8 do contêiner RIFF para não
-    confundir com WAV ou AVI, que compartilham o mesmo prefixo.
+    Arquivos truncados ou com estrutura inválida são rejeitados mesmo quando
+    os magic bytes conferem. ``verify()`` consome o arquivo sem decodificar
+    pixels, cobrindo chunks obrigatórios (IHDR/IDAT/IEND no PNG, etc.).
     """
-    if any(data.startswith(signature) for signature in _RASTER_SIGNATURES):
-        return True
-    return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    from io import BytesIO
+
+    from PIL import Image, UnidentifiedImageError
+
+    try:
+        with Image.open(BytesIO(data)) as image:
+            image.verify()
+    except (UnidentifiedImageError, OSError, ValueError):
+        return False
+    return True
 
 
 def _has_image(body: bytes) -> bool:

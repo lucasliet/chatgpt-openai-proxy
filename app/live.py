@@ -296,6 +296,21 @@ def _error_from_response(
     )
 
 
+def _is_valid_sdp_answer(sdp: str) -> bool:
+    """Exige a estrutura mínima de negociação SDP (RFC 4566).
+
+    Uma resposta truncada que começa com ``v=0`` mas não tem seções de mídia
+    não permite ao cliente WebRTC negociar áudio.
+    """
+    lines = {
+        line.split("=", 1)[0].strip()
+        for line in sdp.lstrip("\ufeff").replace("\r\n", "\n").split("\n")
+        if "=" in line
+    }
+    required_session = {"v", "o", "s", "t"}
+    return required_session.issubset(lines) and "m" in lines
+
+
 async def create_live_call(
     base_url: str,
     credentials: Credentials | None,
@@ -367,10 +382,10 @@ async def create_live_call(
             "upstream_error",
             "invalid_sdp_response",
         ) from error
-    if not sdp_answer.lstrip("﻿").startswith("v=0"):
+    if not _is_valid_sdp_answer(sdp_answer):
         raise GatewayError(
             502,
-            "Resposta do GPT-Live não contém um SDP answer válido (v=0).",
+            "Resposta do GPT-Live não contém um SDP answer válido.",
             "upstream_error",
             "invalid_sdp_response",
         )
