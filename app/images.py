@@ -259,22 +259,23 @@ async def _read_capped(response: httpx.Response, limit: int) -> tuple[bytes, boo
     return b"".join(chunks), False
 
 
-_IMAGE_MAGIC_SIGNATURES = (
+_RASTER_SIGNATURES = (
     b"\x89PNG\r\n\x1a\n",
     b"\xff\xd8\xff",
     b"GIF87a",
     b"GIF89a",
-    b"RIFF",
-    b"<svg",
-    b"<?xml",
 )
 
 
 def _looks_like_image(data: bytes) -> bool:
-    """Verifica assinatura mínima dos formatos de imagem esperados do backend."""
-    if not data:
-        return False
-    return any(data.startswith(signature) for signature in _IMAGE_MAGIC_SIGNATURES)
+    """Verifica assinatura mínima dos formatos de imagem esperados do backend.
+
+    WebP exige o marcador ``WEBP`` no offset 8 do contêiner RIFF para não
+    confundir com WAV ou AVI, que compartilham o mesmo prefixo.
+    """
+    if any(data.startswith(signature) for signature in _RASTER_SIGNATURES):
+        return True
+    return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
 
 
 def _has_image(body: bytes) -> bool:

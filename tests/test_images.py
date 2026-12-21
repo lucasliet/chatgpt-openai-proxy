@@ -441,3 +441,57 @@ class TestImagePayloadContract:
         # Then
         assert response.status_code == 200
         assert response.json() == UPSTREAM_OK
+
+
+class TestImageSignatureValidation:
+    @respx.mock
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            b"RIFF\x00\x00\x00\x00WAVEfmt ",
+            b"RIFF\x00\x00\x00\x00AVI LIST",
+            b"<?xml version='1.0'?><root><not-svg/></root>",
+            b"<html><body>nope</body></html>",
+        ],
+        ids=["wav", "avi", "xml-nao-svg", "html"],
+    )
+    def test_arquivo_nao_imagem_e_recusado(self, client, auth_headers, payload):
+        # Given
+        import base64 as b64
+
+        fake_b64 = b64.b64encode(payload).decode()
+        respx.post(GENERATIONS_URL).mock(
+            return_value=Response(200, json={"data": [{"b64_json": fake_b64}]})
+        )
+
+        # When
+        response = client.post("/v1/images/generations", headers=auth_headers, json={"prompt": "x"})
+
+        # Then
+        assert response.status_code == 502
+        assert response.json()["error"]["code"] == "invalid_image_response"
+
+    @respx.mock
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            b"RIFF\x00\x00\x00\x00WEBPVP8 ",
+            PNG_BYTES,
+            b"\xff\xd8\xff\xe0\x00\x10JFIF",
+        ],
+        ids=["webp", "png", "jpeg"],
+    )
+    def test_imagem_valida_passa(self, client, auth_headers, payload):
+        # Given
+        import base64 as b64
+
+        good_b64 = b64.b64encode(payload).decode()
+        respx.post(GENERATIONS_URL).mock(
+            return_value=Response(200, json={"data": [{"b64_json": good_b64}]})
+        )
+
+        # When
+        response = client.post("/v1/images/generations", headers=auth_headers, json={"prompt": "x"})
+
+        # Then
+        assert response.status_code == 200
