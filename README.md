@@ -16,6 +16,8 @@ cliente ──Bearer sk-...──▶ proxy ──OAuth do dono da key──▶ C
 ## Features
 
 - **Três formatos de entrada**: `POST /v1/responses` (passthrough), `POST /v1/chat/completions` e `POST /v1/messages` (Anthropic, com streaming SSE nos eventos oficiais) — conversões bidirecionais fieis ao proxy original
+- **GPT Live pela assinatura ChatGPT**: `POST /v1/realtime/calls` cria a chamada WebRTC nativa (`gpt-live-1.1-codex`) usando **somente** a conexão OAuth da conta — sem `OPENAI_API_KEY` e sem fallback pay-as-you-go; `GET /v1/realtime/sideband/{call_id}` (WebSocket) faz o relay do canal de controle. O áudio flui direto entre o cliente e a OpenAI
+- **Geração de imagens pela assinatura ChatGPT**: `POST /v1/images/generations` e `POST /v1/images/edits` chamam o backend de imagens do Codex (`gpt-image-2`) com a conexão OAuth da conta — sem `OPENAI_API_KEY` e sem fallback para a API paga
 - **Multi-conta**: cada usuário com sua assinatura; tokens isolados por usuário, refresh com lock por conta
 - **API keys** com hash SHA-256 (a chave completa nunca é armazenada), revogação e `last_used_at`
 - **Tokens OAuth cifrados em repouso** (Fernet — AES-128-CBC + HMAC): no banco só existe ciphertext. A chave vem de `TOKEN_ENCRYPTION_KEY` (aceita lista separada por vírgula para rotação); sem `DATABASE_URL`, uma chave é gerada em `CHATGPT_PROXY_HOME/token.key` (0600)
@@ -139,6 +141,41 @@ client = anthropic.Anthropic(base_url="https://<app>.fastapicloud.dev", api_key=
 client.messages.create(model="gpt-6.2-astra", max_tokens=1024, messages=[...])
 ```
 
+### GPT Live por WebRTC (assinatura ChatGPT)
+
+O cliente gera o SDP offer (WebRTC) e o proxy cria a chamada no caminho nativo do Codex (`realtime/calls?intent=quicksilver&architecture=avas`, `OpenAI-Alpha: quicksilver=v2`) com Bearer e Account ID da conexão OAuth da conta. Sem acesso na assinatura, o erro do upstream (401/403/429) é propagado.
+
+```bash
+curl -i https://<app>.fastapicloud.dev/v1/realtime/calls \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"sdp": "v=0\r\n... SDP offer do WebRTC ...", "session": {"model": "gpt-live", "voice": "marin", "instructions": "Seja breve."}}'
+```
+
+- Resposta `201` com `Content-Type: application/sdp` (o SDP answer) e os headers `Location`, `X-Realtime-Call-ID` e `X-Sideband-Path`. `session.model` aceita `gpt-live-1.1-codex` ou o alias `gpt-live`; `voice` é opcional (sem ela vale a preferência da conta). Só a delegação `client` é suportada (sessões Realtime padrão recebem 400) e `id`/`session_id`/`voice_session_id` enviados pelo cliente são descartados. `Voice-Session-ID` e `X-Oai-Attestation` são opcionais e repassados.
+- **Sideband**: `GET /v1/realtime/sideband/{call_id}` é um WebSocket autenticado com a **mesma API key que criou a chamada** (outra key recebe 404). O proxy abre `wss://api.openai.com/v1/live/{call_id}` antes de aceitar o cliente — falhas viram respostas HTTP (401/403/404/429/502/504) — e faz relay bidirecional de texto/binário, propagando o close frame (inclusive o normal, `1000`). O proxy não executa delegações: o cliente responde pelo sideband com mensagens nativas como `session.context.append`, `delegation.context.append` (pedaços de até 500 bytes) e `session.close`.
+- **Ciclo de vida** (estado só em memória, sem schema novo): até **8 chamadas ativas por conta** e **256 globais** (429 `live_call_limit_reached`); criação sem sideband expira em 2 min; o fim do relay remove o estado e libera o slot (uma nova sessão exige novo `POST`); sideband ocioso por 24h expira. Excluir a conta cancela criações pendentes e encerra os relays; revogar a key encerra o relay em até 1 min.
+- **Tamanho de mensagem**: o relay recusa mensagens acima de 1 MiB (close `1009`). A proteção que impede o servidor de materializar mensagens maiores vem do `--ws-max-size 1048576` do uvicorn, presente no `Dockerfile` e no comando manual de produção; em deploys que não controlam o comando de start (ex.: `fastapi deploy`) vale o servidor padrão (16 MiB por mensagem) e só a checagem do relay, depois de a mensagem ser lida.
+- **Multi-instância**: como o estado é local, o `POST` e o sideband da mesma chamada precisam chegar à mesma instância (afinidade de sessão ou instância única).
+- `LIVE_SIDEBAND_BASE_URL` (default `wss://api.openai.com/v1`) aponta o canal de controle; as rotas não gravam telemetria.
+
+### Geração de imagens (assinatura ChatGPT)
+
+As rotas de imagem usam exclusivamente a conexão ChatGPT da conta (OAuth); não há leitura de `OPENAI_API_KEY` nem fallback para API paga. O backend ignora `model`, `quality` e `size` (a proporção vem do prompt), então o proxy normaliza `model` para `gpt-image-2`.
+
+```bash
+# Geração
+curl https://<app>.fastapicloud.dev/v1/images/generations \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"prompt": "uma raposa vermelha em aquarela", "background": "transparent"}'
+
+# Edição com referências (até 5 data URLs)
+curl https://<app>.fastapicloud.dev/v1/images/edits \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"prompt": "combine as referências", "images": [{"image_url": "data:image/png;base64,..."}]}'
+```
+
+A resposta é o JSON do backend, com o PNG em `data[0].b64_json` (validado com Pillow: formato, estrutura e pixels). `background` aceita `opaque` (default) ou `transparent`; `quality`/`size` são repassados como vieram. `image_url` só aceita data URLs `data:image/...;base64,...` — o proxy não busca URLs remotas. A geração pode levar dezenas de segundos: o proxy aguarda até 5 minutos e limita o corpo da requisição a 32 MiB. Erros do upstream preservam `Retry-After` e não expõem tokens nem o Account ID. As rotas não gravam telemetria (o backend não informa `usage`).
+
 ## Configuração
 
 | Env var | Default | Descrição |
@@ -152,6 +189,7 @@ client.messages.create(model="gpt-6.2-astra", max_tokens=1024, messages=[...])
 | `PRICING_ENABLED` | `true` | Atualização runtime do catálogo models.dev; `false` desliga consultas externas, preservando telemetria e preços já persistidos |
 | `CODEX_BASE_URL` | `https://chatgpt.com/backend-api/codex` | Backend do plano ChatGPT |
 | `CODEX_USAGE_URL` | `https://chatgpt.com/backend-api/wham/usage` | Consulta interna de limites da conta Codex |
+| `LIVE_SIDEBAND_BASE_URL` | `wss://api.openai.com/v1` | Canal de controle (sideband) do GPT-Live |
 
 ## Docker
 

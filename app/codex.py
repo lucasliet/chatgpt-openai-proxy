@@ -27,6 +27,8 @@ from .config import Settings
 from .converters.streams import iter_sse_events
 from .oauth import Credentials
 
+CODEX_CLIENT_VERSION = "0.13.0"
+
 
 class UpstreamError(Exception):
     """Erro do backend Codex, com status HTTP e corpo para relay."""
@@ -77,7 +79,7 @@ def extract_model_ids(data: Any) -> list[str]:
 
 async def _fetch_model_ids(base_url: str, headers: dict[str, str]) -> list[str]:
     # O backend exige o query param client_version (o Codex CLI sempre envia).
-    params = {"client_version": "0.13.0"}
+    params = {"client_version": CODEX_CLIENT_VERSION}
     async with httpx.AsyncClient(timeout=30.0) as client:
         response = await client.get(
             f"{base_url.rstrip('/')}/models", headers=headers, params=params
