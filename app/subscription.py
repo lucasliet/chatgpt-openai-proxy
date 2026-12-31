@@ -2,6 +2,7 @@ import asyncio
 import json
 import time
 from collections import OrderedDict
+from collections.abc import Awaitable, Callable
 
 import httpx
 from pydantic import TypeAdapter, ValidationError
@@ -24,9 +25,12 @@ from .subscription_models import (
 
 CACHE_SECONDS = 60
 FAILURE_CACHE_SECONDS = 10
+MAX_STALE_SECONDS = 15 * 60
 MAX_CACHE_ENTRIES = 256
 MAX_RESPONSE_BYTES = 1024 * 1024
+UPSTREAM_ERRORS = (httpx.HTTPError, httpx.InvalidURL, ValidationError, ValueError, TimeoutError)
 type SubscriptionIdentity = tuple[int | None, str, str | None]
+type SubscriptionLoader = Callable[[], Awaitable[SubscriptionResult]]
 
 
 _rate_limit_adapter = TypeAdapter(RateLimit)
@@ -167,6 +171,7 @@ class SubscriptionService:
             OrderedDict()
         )
         self._locks: dict[SubscriptionIdentity, asyncio.Lock] = {}
+        self._prefetches: set[asyncio.Task[SubscriptionResult]] = set()
 
     def _is_fresh(self, identity: SubscriptionIdentity) -> SubscriptionResult | None:
         cached = self._cache.get(identity)
@@ -174,6 +179,12 @@ class SubscriptionService:
             self._cache.move_to_end(identity)
             return cached[1].model_copy(deep=True)
         return None
+
+    def _latest(self, identity: SubscriptionIdentity) -> SubscriptionResult | None:
+        cached = self._cache.get(identity)
+        if cached is None or not cached[1].available:
+            return None
+        return cached[1] if self._clock() - cached[0] <= MAX_STALE_SECONDS else None
 
     def _store(self, identity: SubscriptionIdentity, result: SubscriptionResult) -> None:
         if not result.available and result.error == "credentials_unavailable":
@@ -184,8 +195,42 @@ class SubscriptionService:
         while len(self._cache) > MAX_CACHE_ENTRIES:
             self._cache.popitem(last=False)
 
+    @staticmethod
+    def _identity(user: User) -> SubscriptionIdentity:
+        return (user.id, user.created_at.isoformat(), user.account_id)
+
     async def get(self, user: User, session: Session) -> SubscriptionResult:
-        identity = (user.id, user.created_at.isoformat(), user.account_id)
+        return await self._resolve(self._identity(user), lambda: self._load(user, session))
+
+    def prefetch(
+        self, user: User, credentials: Credentials
+    ) -> Callable[[], SubscriptionResult | None]:
+        """Renova a cota em paralelo, sem atrasar a chamada de IA em andamento.
+
+        A função devolvida nunca espera: entrega a leitura nova, se já chegou, a
+        última do cache, vencida há no máximo 15 minutos, ou ``None``. A consulta
+        usa as credenciais já resolvidas, então não depende da sessão do request.
+        """
+        identity = self._identity(user)
+        latest = self._latest(identity)
+        if self._is_fresh(identity) is not None:
+            return lambda: latest
+        task = asyncio.create_task(self._resolve(identity, lambda: self._fetch(credentials)))
+        self._prefetches.add(task)
+        task.add_done_callback(self._prefetches.discard)
+
+        def read() -> SubscriptionResult | None:
+            if task.done() and not task.cancelled() and task.exception() is None:
+                renewed = task.result()
+                if renewed.available:
+                    return renewed
+            return latest
+
+        return read
+
+    async def _resolve(
+        self, identity: SubscriptionIdentity, load: SubscriptionLoader
+    ) -> SubscriptionResult:
         if (hit := self._is_fresh(identity)) is not None:
             return hit
         lock = self._locks.setdefault(identity, asyncio.Lock())
@@ -193,7 +238,7 @@ class SubscriptionService:
             try:
                 if (hit := self._is_fresh(identity)) is not None:
                     return hit
-                result = await self._load(user, session)
+                result = await load()
                 self._store(identity, result)
                 return result.model_copy(deep=True)
             finally:
@@ -203,15 +248,23 @@ class SubscriptionService:
     async def _load(self, user: User, session: Session) -> SubscriptionResult:
         try:
             credentials = await get_valid_user_credentials(session, user, self.settings)
-            if credentials is None:
-                return SubscriptionResult(
-                    available=False, fetched_at=utcnow(), error="credentials_unavailable"
-                )
+        except UPSTREAM_ERRORS:
+            return SubscriptionResult(
+                available=False, fetched_at=utcnow(), error="upstream_unavailable"
+            )
+        if credentials is None:
+            return SubscriptionResult(
+                available=False, fetched_at=utcnow(), error="credentials_unavailable"
+            )
+        return await self._fetch(credentials)
+
+    async def _fetch(self, credentials: Credentials) -> SubscriptionResult:
+        try:
             usage = await asyncio.wait_for(
                 fetch_subscription(self.settings, credentials), timeout=12
             )
             return SubscriptionResult(available=True, fetched_at=utcnow(), usage=usage)
-        except (httpx.HTTPError, httpx.InvalidURL, ValidationError, ValueError, TimeoutError):
+        except UPSTREAM_ERRORS:
             return SubscriptionResult(
                 available=False, fetched_at=utcnow(), error="upstream_unavailable"
             )

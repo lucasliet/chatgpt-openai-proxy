@@ -282,6 +282,7 @@ def _render_home_html(base_url: str, root_path: str = "") -> str:
 
       <p><strong>Limites da assinatura Codex:</strong> percentuais usados, renovação das janelas e créditos quando disponíveis. Incluem uso fora do proxy; não são um histórico de tokens ou custos.</p>
       <pre><code>curl __PROXY_BASE_URL__/v1/usage -H "Authorization: Bearer $KEY"</code></pre>
+      <p>No Codex, o uso das janelas aparece no <code>/status</code> depois da primeira resposta da sessão.</p>
     </section>
 
     <section class="panel rise" style="--d: 7" id="traducao-responses">
